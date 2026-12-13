@@ -1,6 +1,6 @@
 # Trilho — Data model
 
-_Source: `db/schema.ts` · migrations `db/migrations/0000_*.sql`, `0001_cold_wendigo.sql` (Draft, US17) · Postgres (Neon)_
+_Source: `db/schema.ts` · migrations `db/migrations/0000_*.sql`, `0001_cold_wendigo.sql` (Draft, US17), `0002_high_kitty_pryde.sql` (Greenlight reviews, US18) · Postgres (Neon)_
 
 Column names are `snake_case` in Postgres (camelCase in TypeScript). Our tables use UUID primary keys (`gen_random_uuid()`); the Better Auth tables keep Better Auth's `text` ids, and every FK to `user.id` is `text`. Timestamps are `timestamp with time zone`; `date_sent` and `changed_on` are `date`.
 
@@ -20,6 +20,8 @@ erDiagram
     application ||--o{ reminder : has
     status_change ||--o| reminder : "starts quiet period of"
     application |o--o{ product_event : "referenced by"
+    application ||--o{ review_request : "documents reviewed in Greenlight"
+    review_request ||--o{ webhook_event : "received events"
 
     user {
         text id PK
@@ -90,6 +92,29 @@ erDiagram
         jsonb properties
         timestamptz created_at
     }
+    review_request {
+        uuid id PK
+        uuid application_id FK
+        text greenlight_id UK
+        review_document_type document_type
+        review_status status
+        smallint current_step "nullable"
+        smallint total_steps
+        text current_step_name "nullable"
+        integer latest_version "nullable"
+        integer approved_version "nullable"
+        integer last_sequence "R14, default 0"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    webhook_event {
+        text event_id PK "Greenlight eventId"
+        uuid review_request_id FK
+        text type
+        integer sequence
+        timestamptz received_at
+        boolean applied
+    }
 ```
 
 `session`, `account` and `verification` are Better Auth's tables (sessions, password credentials, email verification tokens).
@@ -103,6 +128,8 @@ erDiagram
 | `reminder_reason` | `company_median`, `fallback_14_days` |
 | `reminder_outcome` | `followup_done`, `dismissed` |
 | `event_name` | `application_form_opened`, `application_created`, `reminder_triggered`, `reminder_followup_done`, `reminder_dismissed` |
+| `review_document_type` | `cv`, `cover_letter`, `portfolio` (contract `DocumentType`) |
+| `review_status` | `awaiting_upload`, `in_review`, `changes_requested`, `approved`, `cancelled` (contract `ReviewStatus`; the last two are terminal, R14) |
 
 ## Tables
 
@@ -212,8 +239,44 @@ Indexes: `reminder_status_change_id_unique` (unique), `reminder_application_id_i
 
 Indexes: `product_event_name_created_at_idx` (`name`, `created_at`), `product_event_user_id_idx` (`user_id`, for account deletion).
 
+### `review_request` (US18, decision 055)
+
+The state of one Greenlight review of one document of an application, as last reported by Greenlight's webhook.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | no | `gen_random_uuid()` | **PK** |
+| `application_id` | uuid | no | — | FK → `application.id` **ON DELETE CASCADE**. Sent to Greenlight as `externalApplicationId` |
+| `greenlight_id` | text | no | — | **UNIQUE**. Greenlight's id (`reviewRequestId` in webhooks) |
+| `document_type` | `review_document_type` | no | — | |
+| `status` | `review_status` | no | `'awaiting_upload'` | |
+| `current_step` | smallint | yes | — | 1-based; `NULL` while `awaiting_upload` |
+| `total_steps` | smallint | no | — | |
+| `current_step_name` | text | yes | — | `NULL` when `current_step` is `NULL` |
+| `latest_version` | integer | yes | — | `NULL` before the first upload |
+| `approved_version` | integer | yes | — | Set only when `approved` |
+| `last_sequence` | integer | no | `0` | `sequence` of the last applied event (R14) |
+| `created_at`, `updated_at` | timestamptz | no | `now()` | |
+
+Indexes: `review_request_greenlight_id_unique` (unique); `review_request_active_unique` — unique (`application_id`, `document_type`) **WHERE `status` NOT IN ('approved', 'cancelled')**: at most one active review per application and document type.
+
+### `webhook_event` (US18, decision 055)
+
+Every Greenlight webhook event that passed the signature check (R13) and named a known review, applied or not.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `event_id` | text | no | — | **PK**: Greenlight's `eventId`; a repeated delivery is a duplicate (US18-3) |
+| `review_request_id` | uuid | no | — | FK → `review_request.id` **ON DELETE CASCADE** |
+| `type` | text | no | — | Not an enum: unknown types are stored too (US18-6) |
+| `sequence` | integer | no | — | |
+| `received_at` | timestamptz | no | `now()` | |
+| `applied` | boolean | no | — | `false` when ignored by R14 (old sequence, terminal review, unknown type or status) |
+
+Indexes: `webhook_event_review_request_id_idx`.
+
 ## Delete behaviour
 
-- **Deleting a user** (US08-3) cascades to sessions, accounts, applications → status changes → reminders, and product events.
-- **Deleting an application** (US04-5) cascades to its status changes and reminders; its product events keep the row with `application_id = NULL`.
+- **Deleting a user** (US08-3) cascades to sessions, accounts, applications → status changes, reminders and review requests → webhook events, and product events.
+- **Deleting an application** (US04-5) cascades to its status changes, reminders and review requests (and their webhook events); its product events keep the row with `application_id = NULL`.
 - **Companies and fixed-list rows** cannot be deleted while an application references them (RESTRICT).

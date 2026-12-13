@@ -1,6 +1,6 @@
 # Trilho — Specification
 
-_Version 1.1 · 13 Dec 2026 (adds Draft, US17) · Source of truth for the MVP._
+_Version 1.2 · 13 Dec 2026 (adds Greenlight review sync, US18, R13–R14) · Source of truth for the MVP._
 
 Related documents: [`docs/product/mvp-scope.md`](docs/product/mvp-scope.md) (scope, hypotheses, metrics) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/decisions.md`](docs/decisions.md)
 
@@ -21,6 +21,7 @@ Trilho is a web app where FEUP master's students log their job applications, see
 | Company statistic | The typical response time of a company (R2), only shown when R3 is met. |
 | Quiet period | The time since an application's last status change. Reminders belong to a quiet period (R12). |
 | Today | The current date in the `Europe/Lisbon` time zone. Business rules receive "today" as a parameter. |
+| Review request | A review of one document (CV, cover letter or portfolio) of one application, run in Greenlight (decisions 049–054). Trilho stores its current state and keeps it in sync through Greenlight's webhook (US18). Statuses: `awaiting_upload`, `in_review`, `changes_requested`, `approved`, `cancelled`; the last two are terminal. |
 
 ## 3. Roles and permissions
 
@@ -111,6 +112,27 @@ _Example:_ "Lumen" and "Lumen Energy SA" are **different** companies (merging is
 
 **R12 — Reminder lifecycle.** A reminder belongs to one quiet period of one application. "Follow-up done" or "Dismiss" hides the reminder for that quiet period and does not change the status. A new status change starts a new quiet period, in which a new reminder can appear (R4). Once a reminder is shown in a quiet period, it stays until the student reacts, even if the company's median later changes.
 
+**R13 — Webhook signature.** A Greenlight webhook is authentic only if both hold:
+- `X-Greenlight-Signature` equals `sha256=` followed by the lowercase hex HMAC-SHA256 of `<X-Greenlight-Timestamp>.<raw request body>` with the shared secret, computed over the raw body before JSON parsing and compared in constant time;
+- `X-Greenlight-Timestamp` (Unix seconds, digits only) is at most **5 minutes (300 s)** away from now, in either direction (300 s is still valid).
+
+Otherwise the webhook is rejected and nothing changes. "Now" is a parameter.
+_Example:_ timestamp 1797416400, correct signature, now 1797416700 (+300 s) → valid; now 1797416701 (+301 s) → invalid.
+_Example:_ timestamp 1797416400, correct signature, now 1797416100 (timestamp 300 s in the future) → valid; now 1797416099 (301 s in the future) → invalid.
+_Example:_ the body is changed by one character after signing → invalid.
+_Example:_ missing signature, missing timestamp, signature without the `sha256=` prefix, or signature made with another secret → invalid.
+
+**R14 — Webhook event application.** A valid event (R13) changes a review request only if all hold:
+- its `sequence` is **greater than** the review's last applied sequence (equal or lower = late or repeated delivery);
+- the review is not in a terminal status (`approved`, `cancelled`): a terminal review never changes;
+- its `type` is known (`step_changed`, `changes_requested`, `new_version`, `approved`, `cancelled`) and its `data.status` is a known review status (new values are tolerated, not applied).
+
+When applied, the review takes the state in `data` (status, current step and its name, total steps, latest version = `data.version`; for `approved`, approved version = `data.version`) and its last applied sequence becomes the event's `sequence`. `occurredAt` is never used for ordering.
+_Example:_ last applied 2; event sequence 3 → applied, last applied becomes 3. Sequence 2 or 1 → ignored.
+_Example:_ review `approved` (last applied 6); a `cancelled` event with sequence 7 → ignored, still `approved`.
+_Example:_ event type `comment_added`, sequence 3, last applied 2 → ignored, last applied stays 2.
+_Example:_ event type `step_changed` with `data.status` = `on_hold` (unknown) → ignored.
+
 ## 7. User stories and acceptance scenarios
 
 Each scenario has an ID (e.g. `US02-3`) used in test names.
@@ -198,7 +220,7 @@ _As a student, I want to withdraw consent and delete my data, so that I can exer
 
 - **US08-1 Withdraw consent.** Given a consenting student, when she withdraws consent on the privacy page, then her consent becomes `false` (with the date) and her applications are excluded from all statistics immediately (statistics are calculated when requested, never cached).
 - **US08-2 Give consent later.** A student who declined can give consent on the same page.
-- **US08-3 Delete account.** When she chooses "Delete my account" and confirms, then her account, applications, status history, reminder reactions and product events are deleted, she is logged out, and she sees "Your account and data were deleted".
+- **US08-3 Delete account.** When she chooses "Delete my account" and confirms, then her account, applications, status history, reminder reactions, product events, review requests and received Greenlight webhook events are deleted, she is logged out, and she sees "Your account and data were deleted".
 - **US08-4 After deletion.** Logging in with the deleted account fails. The same email can register again as a new, empty account.
 
 ### US17 — Save an application as a draft
@@ -211,6 +233,19 @@ Added for the Greenlight integration (decision 054): document reviews happen bef
 - **US17-3 Mark as sent.** The detail page of a draft has "Mark as sent" instead of the status change form, with a date sent pre-filled with today that the student can change (not in the future, as US02-3). On confirm, the status becomes "Sent", the date sent is set, and the initial "Sent" status change is recorded with that date, in one transaction. From then on it is an ordinary sent application (R1, R4, R5, US04). An application that is not a draft cannot be marked as sent again, and editing (US04-4) never sends a draft nor turns a sent application back into a draft. Before it is sent, the history is empty.
 - **US17-4 Drafts never count.** A draft is excluded from: company response times (R2, R3); follow-up reminders (R4, R12); the 60-day "No response" rule (R5); the Career Service dashboard (R7, R8, median time to first reply, and R9 — saving a draft is not activity); the product metrics M6 and M7 (`npm run metrics`). M1/M2 measure the form, so saving a draft counts there as a completed form. Once marked as sent, the application counts like any other.
 - **US17-5 Deadline (optional).** A draft may have a job deadline (a date, optional, may be in the future). It is shown on the card and the detail page, can be edited while the application is a draft, and is kept when the application is marked as sent.
+
+### US18 — Review status stays in sync with Greenlight
+_As a student, I want the review of my application documents to show the same state as in Greenlight, so that I know when my CV or cover letter is ready to send._
+
+Added for the Greenlight integration (decision 055). Greenlight calls `POST /api/v1/webhooks/greenlight` for every change of a review request (contract: `docs/integration/greenlight-api.yaml`). The route has no session: the signature (R13) is its authentication. Responses and errors follow the contract (`application/problem+json`).
+
+- **US18-1 Signed events only.** Given a webhook with a missing or wrong signature, a body changed after signing, or a timestamp more than 5 minutes old or in the future (R13), then Trilho answers `401` and nothing changes.
+- **US18-2 Apply an event.** Given a review request stored in Trilho with last applied sequence 1, when a valid `step_changed` event with sequence 2 arrives, then the review takes the status, current step, step name, total steps and latest version from `data`, its last applied sequence becomes 2, and Trilho answers `204`. An `approved` event also sets the approved version to `data.version` (R14).
+- **US18-3 Duplicate event.** An event whose `eventId` Trilho already received → `204`, nothing changes.
+- **US18-4 Late or out-of-order event.** An event whose `sequence` is lower than or equal to the last applied one → `204`, nothing changes (R14).
+- **US18-5 Terminal status.** A review in `approved` or `cancelled` never changes; any later event → `204`, nothing changes (R14).
+- **US18-6 New event types and statuses.** An event with an unknown `type`, or a known type with an unknown `data.status` → `204`, nothing changes (the contract adds new values without a new version).
+- **US18-7 Errors.** A body that is not JSON or does not match the contract → `400`. An unknown `reviewRequestId`, or one whose `externalApplicationId` is not the application of that review → `404`, nothing changes. An unexpected failure → `500`, nothing changes, so Greenlight retries. Deleting an application or an account deletes its review requests and their received events (US08-3).
 
 ## 8. Screens and routes
 
@@ -225,6 +260,7 @@ Added for the Greenlight integration (decision 054): document reviews happen bef
 | Privacy settings | `/settings/privacy` | US08 |
 | S5 Career Service dashboard | `/admin/overview` | US07 |
 | Health check | `/api/health` | — |
+| Greenlight webhook (no session; R13 signature) | `POST /api/v1/webhooks/greenlight` | US18 |
 
 ## 9. Product events
 

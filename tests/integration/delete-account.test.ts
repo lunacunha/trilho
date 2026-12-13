@@ -12,10 +12,13 @@ import {
   getApplicationRow,
   getEvents,
   getReminders,
+  getReviewRequest,
   getStatusChanges,
+  getWebhookEvents,
   insertApplication,
   insertEvent,
   insertReminder,
+  insertReviewRequest,
   resetDatabase,
   type InsertedApplication,
   type TestUser,
@@ -71,6 +74,24 @@ describe("US08-3 — Delete account", () => {
     expect(await getStatusChanges(anaApp.id)).toHaveLength(0);
     expect(await getReminders(anaApp.id)).toHaveLength(0);
     expect((await getEvents()).filter((e) => e.userId === ana.id)).toHaveLength(0);
+  });
+
+  it("US08-3/US18-7: deletes the student's review requests and their webhook events, not others'", async () => {
+    const anaReview = await insertReviewRequest(anaApp.id);
+    const brunoReview = await insertReviewRequest(brunoApp.id);
+    for (const [review, eventId] of [
+      [anaReview, "evt_ana_1"],
+      [brunoReview, "evt_bruno_1"],
+    ] as const) {
+      await db.insert(s.webhookEvent).values({ eventId, reviewRequestId: review.id, type: "new_version", sequence: 1, applied: true });
+    }
+
+    await deleteAccount(ana);
+
+    expect(await getReviewRequest(anaReview.id)).toBeUndefined();
+    expect(await getWebhookEvents(anaReview.id)).toHaveLength(0);
+    expect(await getReviewRequest(brunoReview.id)).toBeDefined();
+    expect(await getWebhookEvents(brunoReview.id)).toHaveLength(1);
   });
 
   it("US08-3: a career_service user cannot use the student account deletion", async () => {

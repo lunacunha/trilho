@@ -27,7 +27,7 @@ const listIds = {
 /** Empties every table (test branch only) and reloads the fixed lists. */
 export async function resetDatabase(): Promise<void> {
   await db.execute(sql`TRUNCATE TABLE
-    product_event, reminder, status_change, application, company,
+    webhook_event, review_request, product_event, reminder, status_change, application, company,
     sector, channel, job_type, verification, session, account, "user" CASCADE`);
   const sectors = await db.insert(s.sector).values(SECTORS.map((name) => ({ name }))).returning();
   const channels = await db.insert(s.channel).values(CHANNELS.map((name) => ({ name }))).returning();
@@ -204,7 +204,46 @@ export async function insertEvent(opts: {
   });
 }
 
+let reviewCounter = 0;
+/**
+ * Inserts a Greenlight review request (US18). Defaults: a CV review in "in_review" at
+ * step 1 of 3, version 1, last applied sequence 1. `greenlightId` is fictional.
+ */
+export async function insertReviewRequest(
+  applicationId: string,
+  overrides: Partial<typeof s.reviewRequest.$inferInsert> = {},
+): Promise<typeof s.reviewRequest.$inferSelect> {
+  reviewCounter += 1;
+  const [row] = await db
+    .insert(s.reviewRequest)
+    .values({
+      applicationId,
+      greenlightId: `rr_test_${reviewCounter}_${randomUUID().slice(0, 8)}`,
+      documentType: "cv",
+      status: "in_review",
+      currentStep: 1,
+      totalSteps: 3,
+      currentStepName: "Peer review",
+      latestVersion: 1,
+      approvedVersion: null,
+      lastSequence: 1,
+      ...overrides,
+    })
+    .returning();
+  return row;
+}
+
 // ---------- Reads ----------
+
+export async function getReviewRequest(id: string) {
+  const [row] = await db.select().from(s.reviewRequest).where(eq(s.reviewRequest.id, id));
+  return row;
+}
+
+export async function getWebhookEvents(reviewRequestId?: string) {
+  const rows = await db.select().from(s.webhookEvent);
+  return reviewRequestId ? rows.filter((r) => r.reviewRequestId === reviewRequestId) : rows;
+}
 
 export async function getApplicationRow(id: string) {
   const [row] = await db.select().from(s.application).where(eq(s.application.id, id));

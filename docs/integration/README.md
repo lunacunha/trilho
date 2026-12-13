@@ -30,6 +30,12 @@ The contract is [`greenlight-api.yaml`](greenlight-api.yaml) (OpenAPI 3.1, v1.0.
 
 **Common:** Bearer API key · HMAC signature on webhooks · errors as `application/problem+json` · `Idempotency-Key` header on POST · `eventId` to ignore duplicate webhooks · `/v1` in the path.
 
+## Trilho side (built so far)
+
+- **Webhook** `POST /api/v1/webhooks/greenlight` (`app/api/v1/webhooks/greenlight/route.ts`): no session (`/api` is outside the auth proxy); authenticated by the HMAC signature (R13) with `GREENLIGHT_WEBHOOK_SECRET`. Applies events with R14 through `lib/services/reviews.ts`. US18 in `SPEC.md`, decision 055.
+- **Tables** `review_request` (current state of each review, `last_sequence`) and `webhook_event` (every received `eventId`, applied or not): see `docs/data-model.md`.
+- **Not yet:** the API client (create, get, access links, cancel), the local fake Greenlight for tests, and the UI.
+
 ## Planning doc
 
 Private, shared between Luna and Eduardo: https://claude.ai/artifact/WmaHA1uHcj8L1VWjxBx7TM

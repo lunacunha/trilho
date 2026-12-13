@@ -9,6 +9,7 @@ import {
   check,
   date,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -50,6 +51,18 @@ export const eventName = pgEnum("event_name", [
   "reminder_triggered",
   "reminder_followup_done",
   "reminder_dismissed",
+]);
+
+// Greenlight review requests (US18, contract docs/integration/greenlight-api.yaml)
+export const reviewDocumentType = pgEnum("review_document_type", ["cv", "cover_letter", "portfolio"]);
+
+export const reviewStatus = pgEnum("review_status", [
+  "awaiting_upload",
+  "in_review",
+  "changes_requested",
+  // Terminal: a review never leaves approved or cancelled (R14)
+  "approved",
+  "cancelled",
 ]);
 
 const timestamps = {
@@ -278,6 +291,63 @@ export const productEvent = pgTable(
   ],
 );
 
+// ---------- Greenlight integration (US18, decision 055) ----------
+
+export const reviewRequest = pgTable(
+  "review_request",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Deleting an application (or its account) deletes its reviews (US08-3)
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => application.id, { onDelete: "cascade" }),
+    // Greenlight's id of the review request (`reviewRequestId` in webhooks)
+    greenlightId: text("greenlight_id").notNull().unique(),
+    documentType: reviewDocumentType("document_type").notNull(),
+    status: reviewStatus("status").notNull().default("awaiting_upload"),
+    // NULL while awaiting_upload (and when cancelled before any upload)
+    currentStep: smallint("current_step"),
+    totalSteps: smallint("total_steps").notNull(),
+    currentStepName: text("current_step_name"),
+    latestVersion: integer("latest_version"),
+    // Set only when approved
+    approvedVersion: integer("approved_version"),
+    // `sequence` of the last applied event (R14); 0 before any event
+    lastSequence: integer("last_sequence").notNull().default(0),
+    ...timestamps,
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    // At most one active review per application + document type
+    uniqueIndex("review_request_active_unique")
+      .on(t.applicationId, t.documentType)
+      .where(sql`${t.status} NOT IN ('approved', 'cancelled')`),
+  ],
+);
+
+export const webhookEvent = pgTable(
+  "webhook_event",
+  {
+    // Greenlight's eventId: the primary key makes a repeated delivery a no-op (US18-3)
+    eventId: text("event_id").primaryKey(),
+    reviewRequestId: uuid("review_request_id")
+      .notNull()
+      .references(() => reviewRequest.id, { onDelete: "cascade" }),
+    // Text, not an enum: unknown event types are stored too (US18-6)
+    type: text("type").notNull(),
+    sequence: integer("sequence").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    // false when ignored (old sequence, terminal review, unknown type or status)
+    applied: boolean("applied").notNull(),
+  },
+  (t) => [index("webhook_event_review_request_id_idx").on(t.reviewRequestId)],
+);
+
 export type ApplicationStatus = (typeof applicationStatus.enumValues)[number];
+export type ReviewStatus = (typeof reviewStatus.enumValues)[number];
+export type ReviewDocumentType = (typeof reviewDocumentType.enumValues)[number];
 export type UserRole = (typeof userRole.enumValues)[number];
 export type ProductEventName = (typeof eventName.enumValues)[number];

@@ -168,3 +168,30 @@ export function statusChangeInputSchema(ctx: StatusChangeContext): z.ZodType<Sta
       issues.addIssue({ code: "custom", path: [field], message: statusChangeMessage(check.reason, ctx) });
     });
 }
+
+// ---------- Greenlight webhook (US18, contract `WebhookEvent`) ----------
+
+const positiveInt = z.number().int().min(1);
+
+/**
+ * The body of `POST /api/v1/webhooks/greenlight`. `type` and `data.status` are any
+ * non-empty string: the contract adds new values without a new version, and R14 ignores
+ * the ones Trilho does not know (US18-6). Extra members are ignored.
+ */
+export const greenlightWebhookEventSchema = z.object({
+  eventId: z.string().min(1),
+  type: z.string().min(1),
+  sequence: positiveInt,
+  occurredAt: z.iso.datetime({ offset: true }),
+  reviewRequestId: z.string().min(1),
+  externalApplicationId: z.string().min(1),
+  data: z.object({
+    status: z.string().min(1),
+    currentStep: positiveInt.nullable(),
+    currentStepName: z.string().nullable(),
+    totalSteps: positiveInt,
+    version: positiveInt.nullable(),
+  }),
+});
+
+export type GreenlightWebhookEvent = z.infer<typeof greenlightWebhookEventSchema>;

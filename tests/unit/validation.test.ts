@@ -3,6 +3,7 @@ import {
   applicationInputSchema,
   DATE_SENT_FUTURE_MESSAGE,
   EMAIL_DOMAIN_MESSAGE,
+  greenlightWebhookEventSchema,
   markAsSentSchema,
   registrationSchema,
   statusChangeInputSchema,
@@ -272,5 +273,78 @@ describe("Status change input (US04-2, US04-3, R6)", () => {
       parse({ status: "interview", changedOn: TODAY }, { currentStatus: "no_response", lastChangeOn: "2026-11-01" })
         .success,
     ).toBe(true);
+  });
+});
+
+describe("US18 — Greenlight webhook body (contract WebhookEvent)", () => {
+  // Contract example "newVersion" (docs/integration/greenlight-api.yaml), fictional ids
+  const newVersion = {
+    eventId: "evt_0001",
+    type: "new_version",
+    sequence: 1,
+    occurredAt: "2026-12-14T10:30:00Z",
+    reviewRequestId: "rr_7d1e0c94",
+    externalApplicationId: "3f6c2a1e-8b4d-4c3a-9e2f-1a7b5d9c0e41",
+    data: { status: "in_review", currentStep: 1, currentStepName: "Peer review", totalSteps: 3, version: 1 },
+  };
+  const parse = (body: unknown) => greenlightWebhookEventSchema.safeParse(body);
+
+  it("US18-2: the contract's newVersion example is accepted", () => {
+    expect(parse(newVersion).success).toBe(true);
+  });
+
+  it("US18-2: nullable step, step name and version are accepted (cancelled before any upload)", () => {
+    const body = {
+      ...newVersion,
+      type: "cancelled",
+      data: { status: "cancelled", currentStep: null, currentStepName: null, totalSteps: 3, version: null },
+    };
+    expect(parse(body).success).toBe(true);
+  });
+
+  it("US18-2: extra members are ignored (contract: new optional fields)", () => {
+    const result = parse({ ...newVersion, extra: 1, data: { ...newVersion.data, reviewer: "x" } });
+    expect(result.success).toBe(true);
+  });
+
+  it("US18-6: an unknown type or status is accepted by the schema (R14 ignores it)", () => {
+    expect(parse({ ...newVersion, type: "comment_added" }).success).toBe(true);
+    expect(parse({ ...newVersion, data: { ...newVersion.data, status: "on_hold" } }).success).toBe(true);
+  });
+
+  it("US18-7: a missing required field is rejected", () => {
+    for (const key of Object.keys(newVersion)) {
+      const body: Record<string, unknown> = { ...newVersion };
+      delete body[key];
+      expect(parse(body).success, key).toBe(false);
+    }
+    for (const key of Object.keys(newVersion.data)) {
+      const data: Record<string, unknown> = { ...newVersion.data };
+      delete data[key];
+      expect(parse({ ...newVersion, data }).success, `data.${key}`).toBe(false);
+    }
+  });
+
+  it("US18-7: sequence 0, a negative or fractional sequence is rejected (minimum 1, integer)", () => {
+    for (const sequence of [0, -1, 1.5, "1"]) {
+      expect(parse({ ...newVersion, sequence }).success, String(sequence)).toBe(false);
+    }
+  });
+
+  it("US18-7: a non-integer step, step 0 or totalSteps 0 is rejected", () => {
+    expect(parse({ ...newVersion, data: { ...newVersion.data, currentStep: 1.5 } }).success).toBe(false);
+    expect(parse({ ...newVersion, data: { ...newVersion.data, currentStep: 0 } }).success).toBe(false);
+    expect(parse({ ...newVersion, data: { ...newVersion.data, totalSteps: 0 } }).success).toBe(false);
+    expect(parse({ ...newVersion, data: { ...newVersion.data, version: 0 } }).success).toBe(false);
+  });
+
+  it("US18-7: occurredAt that is not a date-time is rejected", () => {
+    expect(parse({ ...newVersion, occurredAt: "14 Dec 2026" }).success).toBe(false);
+  });
+
+  it("US18-7: empty eventId, type or reviewRequestId is rejected", () => {
+    expect(parse({ ...newVersion, eventId: "" }).success).toBe(false);
+    expect(parse({ ...newVersion, type: "" }).success).toBe(false);
+    expect(parse({ ...newVersion, reviewRequestId: "" }).success).toBe(false);
   });
 });

@@ -79,6 +79,16 @@ The database and test scripts are added in Phases 3–4. If a script you need do
 - Errors shown to users are short and actionable; technical details only go to server logs.
 - Never use real-looking email addresses in tests, seeds or smoke tests. Use `example.com` addresses, or the developer's own address when a real email must be received.
 
+## Greenlight integration
+
+Assignment 3 integrates Trilho with Greenlight, a separate product (an approval hub) owned by Eduardo Cunha. The two talk over REST APIs. Before sending an application, a student asks Trilho for a review of their CV or cover letter. Greenlight runs the review, and the student reads comments and uploads new versions in Greenlight's external portal. Greenlight reports the result to Trilho by webhook. See `docs/integration/README.md` and decisions 049–053.
+
+- **Contract:** `docs/integration/greenlight-api.yaml`. Greenlight's repo holds the official version; Trilho keeps a pinned copy. Never change the contract without updating both.
+- API keys and webhook secrets live only in environment variables (`GREENLIGHT_API_URL`, `GREENLIGHT_API_KEY`, `GREENLIGHT_WEBHOOK_SECRET`). They never go in code, tests or commits.
+- Tests never call the real Greenlight; they use a local fake.
+- Never use real-looking names or emails in tests, seeds or demo data.
+- The existing suite (384 tests, 36 files as of 2026-12-13) must keep passing.
+
 ## Conventions
 
 - English everywhere: code, comments, UI text, commit messages.

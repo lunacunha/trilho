@@ -1,0 +1,35 @@
+# Greenlight integration
+
+Trilho and Greenlight are two separate products that talk through REST APIs (Assignment 3, see decisions 049–053).
+
+## What it is
+
+Before sending an application, a student asks Trilho for a review of their CV or cover letter. Greenlight runs the review (e.g. peer → Career Service → mentor) and tells Trilho the result.
+
+## Flow
+
+1. The student clicks **Request review** on an application in Trilho.
+2. Trilho calls the Greenlight API to create a review request.
+3. Reviewers comment and approve or request changes in Greenlight.
+4. If changes are requested, the Trilho card shows **View comments in Greenlight**. It opens the document in Greenlight's external portal through a temporary signed link (no new login).
+5. The student uploads a new version there.
+6. On approval, Greenlight sends a webhook and the Trilho card shows **Ready to send**.
+
+## Draft API
+
+The contract will be finalised in `docs/integration/greenlight-api.yaml` (to be added).
+
+**Greenlight** (called by Trilho):
+- `POST /api/v1/review-requests`: create a review request
+- `GET /api/v1/review-requests/{id}`: read its current state
+- `POST /api/v1/review-requests/{id}/access-links`: create a temporary signed link to the portal
+- `POST /api/v1/review-requests/{id}/cancel`: cancel the review
+
+**Trilho** (called by Greenlight):
+- `POST /api/v1/webhooks/greenlight`: events `step_changed`, `changes_requested`, `new_version`, `approved`, `cancelled`
+
+**Common:** Bearer API key · HMAC signature on webhooks · errors as `application/problem+json` · `Idempotency-Key` header on POST · `eventId` to ignore duplicate webhooks · `/v1` in the path.
+
+## Planning doc
+
+Private, shared between Luna and Eduardo: https://claude.ai/artifact/WmaHA1uHcj8L1VWjxBx7TM

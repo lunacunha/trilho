@@ -34,7 +34,10 @@ The contract is [`greenlight-api.yaml`](greenlight-api.yaml) (OpenAPI 3.1, v1.0.
 
 - **Webhook** `POST /api/v1/webhooks/greenlight` (`app/api/v1/webhooks/greenlight/route.ts`): no session (`/api` is outside the auth proxy); authenticated by the HMAC signature (R13) with `GREENLIGHT_WEBHOOK_SECRET`. Applies events with R14 through `lib/services/reviews.ts`. US18 in `SPEC.md`, decision 055.
 - **Tables** `review_request` (current state of each review, `last_sequence`) and `webhook_event` (every received `eventId`, applied or not): see `docs/data-model.md`.
-- **Not yet:** the API client (create, get, access links, cancel), the local fake Greenlight for tests, and the UI.
+- **API client** `lib/greenlight/client.ts` (server only): one function per endpoint; `GREENLIGHT_API_URL` (origin) + `/api/v1`, `Bearer GREENLIGHT_API_KEY`; 5 s timeout, one retry on timeout / network error / 500 / 503 with the same `Idempotency-Key` (`Retry-After` up to 2 s), never on 4xx; responses validated with Zod; typed errors in `lib/greenlight/errors.ts`. Decision 058.
+- **Service** `lib/services/reviews.ts` (US19): `requestReview` (own drafts only, one active review per document, privacy US19-4), `getReviewAccessLink` (never stored or logged), `reconcileReview` (GET + R15, owner-scoped, never throws on Greenlight failures). Deleting an application or an account cancels its active reviews first, best effort (decision 056); a review Trilho cannot store is cancelled (decision 057).
+- **Fake Greenlight** `tests/fakes/greenlight.ts`: the four endpoints on `node:http`, with switches (slow, 401, 500, 503 + `Retry-After`, 409, malformed) and signed webhooks. Tests start it on a random port and deliver webhooks straight to the route handler. `npm run fake:greenlight` runs it on `localhost:4010` for manual testing: each access link opens a page labelled "FAKE GREENLIGHT — for local testing only" with buttons that send signed webhooks to `http://localhost:3000/api/v1/webhooks/greenlight`. Needs `GREENLIGHT_API_KEY` and `GREENLIGHT_WEBHOOK_SECRET` in `.env.local`, and `GREENLIGHT_API_URL=http://localhost:4010`.
+- **Not yet:** the UI (next slice).
 
 ## Planning doc
 

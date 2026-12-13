@@ -14,7 +14,8 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "db:migrate:test": "NODE_ENV=test drizzle-kit migrate",
-    "metrics": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/metrics.ts"
+    "metrics": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/metrics.ts",
+    "fake:greenlight": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/fake-greenlight.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",

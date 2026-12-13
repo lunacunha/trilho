@@ -28,3 +28,19 @@ export class ValidationError extends Error {
     this.field = field;
   }
 }
+
+/** The action conflicts with the current state (e.g. a review of this document is already active, US19-2). */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConflictError";
+  }
+}
+
+/** Another system Trilho depends on (Greenlight) is unavailable; the message is safe to show (US19-6). */
+export class ServiceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ServiceUnavailableError";
+  }
+}

@@ -279,4 +279,5 @@ Indexes: `webhook_event_review_request_id_idx`.
 
 - **Deleting a user** (US08-3) cascades to sessions, accounts, applications → status changes, reminders and review requests → webhook events, and product events.
 - **Deleting an application** (US04-5) cascades to its status changes, reminders and review requests (and their webhook events); its product events keep the row with `application_id = NULL`.
+- **Before either delete**, the active review requests are cancelled in Greenlight, best effort: the delete goes ahead even if Greenlight is unavailable, and the Greenlight id of each review that could not be cancelled is logged (US19-8, decision 056).
 - **Companies and fixed-list rows** cannot be deleted while an application references them (RESTRICT).

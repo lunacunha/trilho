@@ -1,6 +1,6 @@
 # Trilho — Specification
 
-_Version 1.2 · 13 Dec 2026 (adds Greenlight review sync, US18, R13–R14) · Source of truth for the MVP._
+_Version 1.3 · 13 Dec 2026 (adds requesting a Greenlight review, US19, R15) · Source of truth for the MVP._
 
 Related documents: [`docs/product/mvp-scope.md`](docs/product/mvp-scope.md) (scope, hypotheses, metrics) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/decisions.md`](docs/decisions.md)
 
@@ -133,6 +133,17 @@ _Example:_ review `approved` (last applied 6); a `cancelled` event with sequence
 _Example:_ event type `comment_added`, sequence 3, last applied 2 → ignored, last applied stays 2.
 _Example:_ event type `step_changed` with `data.status` = `on_hold` (unknown) → ignored.
 
+**R15 — Reconciliation.** Trilho reads a review request with `GET /review-requests/{id}` only to catch up (e.g. after Greenlight was unavailable). The result changes the stored review only if all hold:
+- its `sequence` is **greater than** the review's last applied sequence (equal or lower = Trilho already has that state or a newer one);
+- the stored review is not in a terminal status (`approved`, `cancelled`): a terminal review never changes;
+- its `status` is a known review status (new values are tolerated, not applied).
+
+When applied, the review takes the state in the result (status, current step and its name, total steps, latest version, approved version) and its last applied sequence becomes the result's `sequence`, so a later webhook with a lower or equal `sequence` is ignored (R14).
+_Example:_ last applied 2; GET returns sequence 3, `changes_requested` → applied, last applied becomes 3.
+_Example:_ last applied 3; GET returns sequence 3 (or 2) → ignored, nothing changes.
+_Example:_ review `cancelled` (last applied 2); GET returns sequence 4, `in_review` → ignored, still `cancelled`.
+_Example:_ last applied 1; GET returns sequence 2 with status `on_hold` (unknown) → ignored, last applied stays 1.
+
 ## 7. User stories and acceptance scenarios
 
 Each scenario has an ID (e.g. `US02-3`) used in test names.
@@ -247,6 +258,20 @@ Added for the Greenlight integration (decision 055). Greenlight calls `POST /api
 - **US18-6 New event types and statuses.** An event with an unknown `type`, or a known type with an unknown `data.status` → `204`, nothing changes (the contract adds new values without a new version).
 - **US18-7 Errors.** A body that is not JSON or does not match the contract → `400`. An unknown `reviewRequestId`, or one whose `externalApplicationId` is not the application of that review → `404`, nothing changes. An unexpected failure → `500`, nothing changes, so Greenlight retries. Deleting an application or an account deletes its review requests and their received events (US08-3).
 
+### US19 — Request a document review
+_As a student, I want to ask for a review of my CV, cover letter or portfolio before I send an application, so that I send a better document._
+
+Added for the Greenlight integration (decisions 050–054, 056–058). Trilho calls Greenlight's API (contract: `docs/integration/greenlight-api.yaml`); the review itself, its comments and the uploads happen in Greenlight's external portal. These criteria are service-level; the screens come in the next slice.
+
+- **US19-1 Own drafts only.** Given a student and one of her **draft** applications (US17), when she requests a review of a document type (`cv`, `cover_letter` or `portfolio`), then Trilho creates the review in Greenlight. Another student's application, or one that does not exist → "Not found". An application that is not a draft (already sent) → rejected, nothing is sent to Greenlight. A `career_service` user → "Access denied".
+- **US19-2 One active review per document.** Given an active review (not `approved` or `cancelled`) for that application and document type, a new request → "A review of this document is already in progress", nothing is sent to Greenlight. The same applies if Greenlight answers `409`. The database enforces it too (one active review per application + document type). After the previous review is approved or cancelled, a new one is allowed.
+- **US19-3 What is stored.** After Greenlight creates the review, Trilho stores Greenlight's id, the document type and the returned state (status, current step and its name, total steps, latest and approved version), with last applied sequence = the returned `sequence`. If Trilho cannot store it, the review is cancelled in Greenlight (best effort, decision 057) and the student sees an error.
+- **US19-4 Privacy: only what the contract lists.** Trilho sends Greenlight only the application id, the document type, the job (company name, role, job type and, if set, the deadline) and the student (`externalUserId` = Trilho's internal user id; `displayName` = the student's account name). Never the email address, the student number, the status history or any other application. The screen where the student requests a review must tell her what is shared (next slice).
+- **US19-5 Open in Greenlight.** The owner can get a temporary link to the review in Greenlight's portal (`url`, `expiresAt`, 15 minutes). A new link is created each time; Trilho never stores or logs it. Another student's review → "Not found". A cancelled review → rejected, no link.
+- **US19-6 Greenlight unavailable.** If Greenlight times out, fails (5xx), cannot be reached or answers something that does not match the contract, the student sees "The review service is unavailable. Try again in a few minutes." and nothing is stored. Trilho waits at most 5 s per attempt and retries once, only on a timeout, network error, `500` or `503` (decision 058).
+- **US19-7 Catch up with Greenlight.** The owner can ask Trilho to read the review's current state from Greenlight; it is applied with R15. If Greenlight is unavailable, the stored state stays as it is and no error is shown. A terminal review is not read again.
+- **US19-8 Delete cancels reviews.** Deleting an application (US04-5) or an account (US08-3) first cancels its active reviews in Greenlight, then deletes in Trilho. If Greenlight is unavailable, Trilho still deletes and logs the Greenlight id of each review it could not cancel (decision 056).
+
 ## 8. Screens and routes
 
 | Screen | Route | Stories |
@@ -255,7 +280,7 @@ Added for the Greenlight integration (decision 055). Greenlight calls `POST /api
 | Consent | `/onboarding/consent` | US01 |
 | S1 Pipeline | `/pipeline` | US03, US05, US17 |
 | S2 New application | `/applications/new` | US02, US17 |
-| S3 Application detail | `/applications/[id]` | US04, US17 |
+| S3 Application detail | `/applications/[id]` | US04, US17, US19 (next slice) |
 | S4 Company page | `/companies/[id]` | US06 |
 | Privacy settings | `/settings/privacy` | US08 |
 | S5 Career Service dashboard | `/admin/overview` | US07 |

@@ -31,6 +31,7 @@ import {
 } from "../validation.ts";
 import { AccessDeniedError, NotFoundError, ValidationError } from "./errors.ts";
 import { recordEvent } from "./events.ts";
+import { cancelActiveReviewsBeforeDelete } from "./reviews.ts";
 import type { ApplicationDetail, CurrentUser, Pipeline, PipelineCard } from "./types.ts";
 
 /** SPEC §3: only students own applications. */
@@ -258,10 +259,15 @@ export async function updateApplication(
   });
 }
 
-/** US04-5: deletes the application and (by cascade) its history and reminders. */
+/**
+ * US04-5: deletes the application and (by cascade) its history, reminders and reviews.
+ * US19-8, decision 056: its active Greenlight reviews are cancelled first, best effort.
+ */
 export async function deleteApplication(user: CurrentUser, id: string): Promise<void> {
   requireStudent(user);
   if (!idSchema.safeParse(id).success) throw new NotFoundError();
+  // Only the user's own application: someone else's id selects no review
+  await cancelActiveReviewsBeforeDelete(user, { applicationId: id });
   const deleted = await db
     .delete(application)
     .where(and(eq(application.id, id), eq(application.userId, user.id)))

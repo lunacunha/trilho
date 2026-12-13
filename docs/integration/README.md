@@ -17,7 +17,7 @@ Before sending an application, a student asks Trilho for a review of their CV or
 
 ## Draft API
 
-The contract will be finalised in `docs/integration/greenlight-api.yaml` (to be added).
+The contract is [`greenlight-api.yaml`](greenlight-api.yaml) (OpenAPI 3.1, v1.0.0); lifecycle, ordering and open questions are in [`contract-notes.md`](contract-notes.md).
 
 **Greenlight** (called by Trilho):
 - `POST /api/v1/review-requests`: create a review request

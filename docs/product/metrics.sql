@@ -2,6 +2,8 @@
 -- Definitions: docs/product/mvp-scope.md §6. Documentation: docs/product/metrics.md.
 -- Plain PostgreSQL, SELECT only. Run them all with `npm run metrics` (READ ONLY transaction).
 -- Only `student` accounts are counted. Career Service accounts never enter a metric.
+-- Drafts (US17, current_status = 'draft') never count as applications (M6, M7). M1/M2 measure the
+-- form itself, so saving a draft is a completed form there (decision 054).
 -- Rates are percentages with 1 decimal place. Statements end with a semicolon at the end of a line.
 
 -- M1: Median time to log an application
@@ -134,6 +136,7 @@ WHERE e.name IN ('reminder_followup_done', 'reminder_triggered')
 -- M6: Activation rate
 -- Formula: students with >= 3 applications created within 7 days of registration
 --          / verified students who registered at least 7 days ago.
+--          Drafts (not sent yet, US17) are not applications here; once marked as sent they count.
 WITH eligible AS (
   SELECT u.id, u.created_at
   FROM "user" u
@@ -146,6 +149,7 @@ activated AS (
   FROM eligible el
   JOIN application a ON a.user_id = el.id
                     AND a.created_at < el.created_at + interval '7 days'
+                    AND a.current_status <> 'draft'
   GROUP BY el.id
   HAVING COUNT(*) >= 3
 )
@@ -158,6 +162,7 @@ SELECT (SELECT COUNT(*) FROM activated) AS activated,
 -- Formula: activated students (M6) with >= 1 activity in days 22-28 after registration
 --          / activated students who registered at least 28 days ago.
 --          Activity = an application created or a manual status change (R9), by when it was made.
+--          Drafts (US17) are neither activated applications nor activity until they are marked as sent.
 --          Days 22-28 = from registration + 21 days (included) up to registration + 28 days (excluded).
 WITH cohort AS (
   SELECT u.id, u.created_at
@@ -171,12 +176,14 @@ activated AS (
   FROM cohort c
   JOIN application a ON a.user_id = c.id
                     AND a.created_at < c.created_at + interval '7 days'
+                    AND a.current_status <> 'draft'
   GROUP BY c.id, c.created_at
   HAVING COUNT(*) >= 3
 ),
 activity AS (
   SELECT a.user_id, a.created_at AS done_at
   FROM application a
+  WHERE a.current_status <> 'draft'
   UNION ALL
   SELECT a.user_id, sc.created_at AS done_at
   FROM status_change sc

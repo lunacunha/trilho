@@ -19,6 +19,8 @@ type FormFieldProps = FieldBase & {
   onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
   /** An example of the expected format. Never real-looking personal data. */
   placeholder?: string;
+  /** The field may be left empty (e.g. the deadline of a draft, US17-5). */
+  optional?: boolean;
 };
 
 const controlClass =
@@ -57,6 +59,7 @@ export function FormField({
   list,
   onChange,
   placeholder,
+  optional = false,
 }: FormFieldProps) {
   return (
     <div className="flex flex-col gap-1">
@@ -73,7 +76,7 @@ export function FormField({
         list={list}
         onChange={onChange}
         placeholder={placeholder}
-        required
+        required={!optional}
         aria-invalid={errors?.length ? true : undefined}
         aria-describedby={describedBy(id, hint, errors)}
         className={controlClass}

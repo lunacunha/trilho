@@ -37,16 +37,35 @@ export function registrationSchema(): z.ZodType<RegistrationInput, unknown> {
   });
 }
 
-export type ApplicationInput = {
+type ApplicationFields = {
   company: string;
   roleTitle: string;
   sector: Sector;
   channel: Channel;
   jobType: JobType;
-  dateSent: string;
 };
 
-/** US02-2/3/7, §10: required fields, trimmed 1–120 chars, fixed lists, date not in the future. */
+/** A sent application (the default, US02): the date sent is required. */
+export type SentApplicationInput = ApplicationFields & { sendState?: "sent"; dateSent: string };
+/** A draft (US17-1): no date sent; an optional job deadline (US17-5). */
+export type DraftApplicationInput = ApplicationFields & { sendState: "draft"; deadline?: string | null };
+export type ApplicationInput = SentApplicationInput | DraftApplicationInput;
+
+/** US02-3, US17-3: required, a valid date, not in the future. */
+function dateSentField(today: string) {
+  return z
+    .string({ error: "Enter the date sent" })
+    .min(1, "Enter the date sent")
+    .pipe(z.iso.date({ error: "Enter a valid date" }))
+    .refine((date) => date <= today, DATE_SENT_FUTURE_MESSAGE);
+}
+
+/**
+ * US02-2/3/7, US17-1/5, §10: required fields, trimmed 1–120 chars, fixed lists.
+ * `sendState` is "sent" when missing, so the 30-second flow of US02 is unchanged: a sent
+ * application needs a date sent not in the future; a draft has none (a date sent posted
+ * with a draft is dropped) and may have a deadline.
+ */
 export function applicationInputSchema(today: string): z.ZodType<ApplicationInput, unknown> {
   const text = (emptyMessage: string) =>
     z
@@ -54,18 +73,34 @@ export function applicationInputSchema(today: string): z.ZodType<ApplicationInpu
       .trim()
       .min(1, emptyMessage)
       .max(120, "Use at most 120 characters");
-  return z.object({
+  const fields = {
     company: text("Enter the company"),
     roleTitle: text("Enter the role"),
     sector: z.enum(SECTORS, { error: "Choose a sector" }),
     channel: z.enum(CHANNELS, { error: "Choose a channel" }),
     jobType: z.enum(JOB_TYPES, { error: "Choose a job type" }),
-    dateSent: z
-      .string({ error: "Enter the date sent" })
-      .min(1, "Enter the date sent")
-      .pipe(z.iso.date({ error: "Enter a valid date" }))
-      .refine((date) => date <= today, DATE_SENT_FUTURE_MESSAGE),
+  };
+  const sent = z.object({ ...fields, sendState: z.literal("sent"), dateSent: dateSentField(today) });
+  const draft = z.object({
+    ...fields,
+    sendState: z.literal("draft"),
+    deadline: z.preprocess(
+      (value) => (value === undefined || value === "" ? null : value),
+      z.iso.date({ error: "Enter a valid date" }).nullable(),
+    ),
   });
+  return z.preprocess(
+    (raw) =>
+      raw !== null && typeof raw === "object" && "sendState" in raw && raw.sendState !== "" && raw.sendState !== undefined
+        ? raw
+        : { ...(raw as object), sendState: "sent" },
+    z.discriminatedUnion("sendState", [sent, draft], { error: "Choose whether the application was sent" }),
+  );
+}
+
+/** US17-3: "Mark as sent" — the date sent, pre-filled with today and editable. */
+export function markAsSentSchema(today: string): z.ZodType<{ dateSent: string }, unknown> {
+  return z.object({ dateSent: dateSentField(today) });
 }
 
 /** SPEC §9: the id generated when the new application form opens. */
@@ -75,24 +110,32 @@ export type StatusChangeInput = { status: ManualStatus; changedOn: string };
 
 export type StatusChangeContext = {
   currentStatus: ApplicationStatus;
-  dateSent: string;
-  lastChangeOn: string;
+  /** NULL only for a draft (US17). */
+  dateSent: string | null;
+  /** NULL only for a draft, which has no status changes (US17). */
+  lastChangeOn: string | null;
   today: string;
 };
 
+export const MARK_AS_SENT_FIRST_MESSAGE = "Mark the application as sent first";
+
 /** R6 rejection messages, shared by the form and the service. */
 export function statusChangeMessage(reason: StatusChangeRejection, ctx: StatusChangeContext): string {
+  // The date checks only run for sent applications, which always have both dates
+  const date = (value: string | null) => (value === null ? "" : ` (${formatDisplayDate(value)})`);
   switch (reason) {
     case "not_manual":
       return "Choose a status";
+    case "draft":
+      return MARK_AS_SENT_FIRST_MESSAGE;
     case "same_status":
       return "The application is already in this status";
     case "future":
       return "Date cannot be in the future";
     case "before_date_sent":
-      return `Date cannot be before the date sent (${formatDisplayDate(ctx.dateSent)})`;
+      return `Date cannot be before the date sent${date(ctx.dateSent)}`;
     case "before_last_change":
-      return `Date cannot be before the last status change (${formatDisplayDate(ctx.lastChangeOn)})`;
+      return `Date cannot be before the last status change${date(ctx.lastChangeOn)}`;
   }
 }
 
@@ -121,7 +164,7 @@ export function statusChangeInputSchema(ctx: StatusChangeContext): z.ZodType<Sta
         today: ctx.today,
       });
       if (check.ok) return;
-      const field = check.reason === "same_status" || check.reason === "not_manual" ? "status" : "changedOn";
+      const field = ["same_status", "not_manual", "draft"].includes(check.reason) ? "status" : "changedOn";
       issues.addIssue({ code: "custom", path: [field], message: statusChangeMessage(check.reason, ctx) });
     });
 }

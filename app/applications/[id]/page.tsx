@@ -10,16 +10,17 @@ import { getApplication } from "@/lib/services/applications";
 import { NotFoundError } from "@/lib/services/errors";
 import type { ApplicationDetail } from "@/lib/services/types";
 import { requireArea } from "@/lib/session";
-import { changeStatusAction, deleteApplicationAction, updateApplicationAction } from "./actions";
+import { changeStatusAction, deleteApplicationAction, markAsSentAction, updateApplicationAction } from "./actions";
 import { DeleteApplication } from "./delete-application";
 import { EditApplicationForm } from "./edit-application-form";
+import { MarkAsSentForm } from "./mark-as-sent-form";
 import { StatusChangeForm } from "./status-change-form";
 
 export const metadata: Metadata = { title: "Application · Trilho" };
 
 type Props = { params: Promise<{ id: string }> };
 
-// S3 · US04
+// S3 · US04, US17
 export default function ApplicationPage({ params }: Props) {
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-10">
@@ -48,6 +49,7 @@ async function ApplicationContent({ params }: Props) {
     if (error instanceof NotFoundError) notFound(); // US03-3: same page for missing and foreign ids
     throw error;
   }
+  const isDraft = detail.currentStatus === "draft";
 
   return (
     <>
@@ -74,25 +76,43 @@ async function ApplicationContent({ params }: Props) {
           <dt className="text-fg-muted">Job type</dt>
           <dd>{detail.jobType}</dd>
           <dt className="text-fg-muted">Date sent</dt>
-          <dd>{formatDisplayDate(detail.dateSent)}</dd>
+          <dd>{detail.dateSent ? formatDisplayDate(detail.dateSent) : "Not sent yet"}</dd>
+          {detail.deadline && (
+            <>
+              <dt className="text-fg-muted">Deadline</dt>
+              <dd>{formatDisplayDate(detail.deadline)}</dd>
+            </>
+          )}
         </dl>
       </header>
 
-      <section aria-labelledby="change-status" className="mb-8">
-        <h2 id="change-status" className="mb-3 text-lg font-semibold">
-          Change status
-        </h2>
-        <StatusChangeForm
-          today={today}
-          currentStatus={detail.currentStatus}
-          action={changeStatusAction.bind(null, detail.id)}
-        />
-      </section>
+      {isDraft ? (
+        <section aria-labelledby="mark-as-sent" className="mb-8">
+          <h2 id="mark-as-sent" className="mb-3 text-lg font-semibold">
+            Mark as sent
+          </h2>
+          <MarkAsSentForm today={today} action={markAsSentAction.bind(null, detail.id)} />
+        </section>
+      ) : (
+        <section aria-labelledby="change-status" className="mb-8">
+          <h2 id="change-status" className="mb-3 text-lg font-semibold">
+            Change status
+          </h2>
+          <StatusChangeForm
+            today={today}
+            currentStatus={detail.currentStatus}
+            action={changeStatusAction.bind(null, detail.id)}
+          />
+        </section>
+      )}
 
       <section aria-labelledby="history" className="mb-8">
         <h2 id="history" className="mb-3 text-lg font-semibold">
           History
         </h2>
+        {isDraft && (
+          <p className="text-sm text-fg-muted">The history starts when you mark the application as sent.</p>
+        )}
         <ol className="flex flex-col gap-2">
           {detail.history.map((entry, i) => (
             <li key={i} className="rounded border border-border-subtle p-3">
@@ -117,13 +137,16 @@ async function ApplicationContent({ params }: Props) {
           <div className="mt-4">
             <EditApplicationForm
               today={today}
+              sendState={isDraft ? "draft" : "sent"}
               initialValues={{
                 company: detail.company.name,
                 roleTitle: detail.roleTitle,
                 sector: detail.sector,
                 channel: detail.channel,
                 jobType: detail.jobType,
-                dateSent: detail.dateSent,
+                sendState: isDraft ? "draft" : "sent",
+                dateSent: detail.dateSent ?? "",
+                deadline: detail.deadline ?? "",
               }}
               action={updateApplicationAction.bind(null, detail.id)}
             />

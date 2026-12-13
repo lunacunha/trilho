@@ -1,23 +1,44 @@
 "use client";
 
-// The six application fields (US02, US04-4), shared by the new and edit forms.
+// The application fields (US02, US04-4, US17), shared by the new and edit forms.
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { FormField, SelectField } from "@/components/form-field";
-import { CHANNELS, JOB_TYPES, SECTORS } from "@/lib/fixed-lists";
-import type { ApplicationInput } from "@/lib/validation";
+import { CHANNELS, JOB_TYPES, SECTORS, type SendState } from "@/lib/fixed-lists";
 
-export type ApplicationField = keyof ApplicationInput;
+export type ApplicationField =
+  | "company"
+  | "roleTitle"
+  | "sector"
+  | "channel"
+  | "jobType"
+  | "sendState"
+  | "dateSent"
+  | "deadline";
 
 type Props = {
   today: string;
   values?: Partial<Record<ApplicationField, string>>;
   errors?: Partial<Record<ApplicationField, string[]>>;
+  /**
+   * "choose": the new form, where the student picks Sent (default) or Draft (US17-1).
+   * "sent" / "draft": the edit form keeps the application's state; a draft is sent only
+   * through "Mark as sent" (US17-3).
+   */
+  sendState?: "choose" | SendState;
 };
 
 const SUGGESTION_DELAY_MS = 200;
 
-export function ApplicationFields({ today, values, errors = {} }: Props) {
+const SEND_STATE_OPTIONS: { value: SendState; label: string }[] = [
+  { value: "sent", label: "Sent" },
+  { value: "draft", label: "Not sent yet (draft)" },
+];
+
+export function ApplicationFields({ today, values, errors = {}, sendState = "choose" }: Props) {
   const suggestions = useCompanySuggestions();
+  const [chosen, setChosen] = useState<SendState>(
+    sendState !== "choose" ? sendState : values?.sendState === "draft" ? "draft" : "sent",
+  );
   return (
     <>
       <FormField
@@ -65,14 +86,49 @@ export function ApplicationFields({ today, values, errors = {} }: Props) {
         defaultValue={values?.jobType}
         errors={errors.jobType}
       />
-      <FormField
-        id="dateSent"
-        label="Date sent"
-        type="date"
-        max={today}
-        defaultValue={values?.dateSent ?? today}
-        errors={errors.dateSent}
-      />
+      {sendState === "choose" ? (
+        <fieldset className="flex flex-col gap-1">
+          <legend className="mb-1 text-sm font-semibold text-accent">Status</legend>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            {SEND_STATE_OPTIONS.map((option) => (
+              <label key={option.value} className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="sendState"
+                  value={option.value}
+                  checked={chosen === option.value}
+                  onChange={() => setChosen(option.value)}
+                  className="h-4 w-4 accent-primary"
+                />
+                {option.label}
+              </label>
+            ))}
+          </div>
+          {errors.sendState?.length ? <p className="text-sm text-danger">{errors.sendState.join(" ")}</p> : null}
+        </fieldset>
+      ) : (
+        <input type="hidden" name="sendState" value={sendState} />
+      )}
+      {chosen === "sent" ? (
+        <FormField
+          id="dateSent"
+          label="Date sent"
+          type="date"
+          max={today}
+          defaultValue={values?.dateSent || today}
+          errors={errors.dateSent}
+        />
+      ) : (
+        <FormField
+          id="deadline"
+          label="Deadline (optional)"
+          type="date"
+          optional
+          hint="The last day to send the application, if the job ad has one."
+          defaultValue={values?.deadline}
+          errors={errors.deadline}
+        />
+      )}
     </>
   );
 }

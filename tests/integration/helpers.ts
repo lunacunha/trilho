@@ -121,6 +121,39 @@ export async function insertApplication(opts: {
 }
 
 /**
+ * Inserts a draft (US17): no date sent and no status changes. `createdOn` sets the
+ * creation timestamp (noon of that date), so it can be "old" relative to TODAY.
+ */
+export async function insertDraft(opts: {
+  user: { id: string };
+  company: { id: string };
+  createdOn?: string;
+  createdAt?: Date;
+  deadline?: string | null;
+  roleTitle?: string;
+  channel?: Channel;
+}): Promise<{ id: string }> {
+  const createdAt = opts.createdAt ?? noonOf(opts.createdOn ?? TODAY);
+  const [app] = await db
+    .insert(s.application)
+    .values({
+      userId: opts.user.id,
+      companyId: opts.company.id,
+      sectorId: listIds.sector.get("Energy & Utilities")!,
+      channelId: listIds.channel.get(opts.channel ?? "Company portal")!,
+      jobTypeId: listIds.jobType.get("Trainee programme")!,
+      roleTitle: opts.roleTitle ?? "Operations Trainee",
+      dateSent: null,
+      deadline: opts.deadline ?? null,
+      currentStatus: "draft",
+      createdAt,
+      updatedAt: createdAt,
+    })
+    .returning({ id: s.application.id });
+  return { id: app.id };
+}
+
+/**
  * Gives a company a statistic: one application per response time, from `owner`
  * (consenting by default), each answered with "in_process" after N days.
  */

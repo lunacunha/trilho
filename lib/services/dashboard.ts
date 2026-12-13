@@ -1,6 +1,6 @@
 // Career Service dashboard (US07). career_service role only; consenting students only.
 // Calculated on every call from the students' current consent, never cached (decision 026).
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { db } from "../../db/client.ts";
 import { application, channel, company, statusChange, user as userTable } from "../../db/schema.ts";
 import { isActiveStudent } from "../rules/active-student.ts";
@@ -12,7 +12,13 @@ import type { StatApplication } from "../rules/types.ts";
 import { AccessDeniedError } from "./errors.ts";
 import type { CurrentUser, Dashboard, DashboardRow } from "./types.ts";
 
-const consentingStudent = and(eq(userTable.consent, true), eq(userTable.role, "student"));
+// Drafts never enter the dashboard (US17-4): not as applications (R7, R8, median) nor as
+// activity (R9). Once marked as sent, the application and its "Sent" change count.
+const consentingStudent = and(
+  eq(userTable.consent, true),
+  eq(userTable.role, "student"),
+  ne(application.currentStatus, "draft"),
+);
 
 /** R7 per group, keeping only groups that pass R8; sorted by applications desc, then name. */
 function rowsBy(groups: Map<string, StatApplication[]>): DashboardRow[] {
@@ -84,6 +90,7 @@ export async function getDashboard(user: CurrentUser, today: string): Promise<Da
   };
 
   for (const a of apps) {
+    if (a.dateSent === null) continue; // only drafts, already filtered out (DB check)
     const appChanges = changesByApp.get(a.id) ?? [];
     const stat: StatApplication = {
       dateSent: a.dateSent,

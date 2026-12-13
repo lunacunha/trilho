@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { lisbonToday } from "@/lib/rules/dates";
-import { changeStatus, deleteApplication, updateApplication } from "@/lib/services/applications";
+import { changeStatus, deleteApplication, markAsSent, updateApplication } from "@/lib/services/applications";
 import { NotFoundError, ValidationError } from "@/lib/services/errors";
 import { requireArea } from "@/lib/session";
 import { parseApplicationForm, type ApplicationFieldErrors, type ApplicationFormValues } from "../application-form";
@@ -81,12 +81,49 @@ export async function updateApplicationAction(
     if (error instanceof ValidationError && error.field === "dateSent") {
       return { fieldErrors: { dateSent: [error.message] }, values, submitId };
     }
+    if (error instanceof ValidationError) {
+      // e.g. the application was marked as sent in another tab (US17-3)
+      return { message: `${error.message}. Reload the page and try again.`, values, submitId };
+    }
     console.error("Update application failed", error);
     return { message: "We could not save your changes. Try again in a moment.", values, submitId };
   }
 
   refresh();
   return { values, submitId, saved: true };
+}
+
+export type MarkAsSentState = {
+  fieldErrors?: { dateSent?: string[] };
+  message?: string;
+  values?: { dateSent: string };
+  submitId?: number;
+};
+
+/** US17-3: a draft becomes Sent with the date given (today by default). */
+export async function markAsSentAction(
+  id: string,
+  prev: MarkAsSentState,
+  formData: FormData,
+): Promise<MarkAsSentState> {
+  const user = await requireArea("student");
+  const values = { dateSent: String(formData.get("dateSent") ?? "") };
+  const submitId = (prev.submitId ?? 0) + 1;
+
+  try {
+    // The service validates the date (markAsSentSchema) and that the application is a draft
+    await markAsSent(user, id, values, lisbonToday(new Date()));
+  } catch (error) {
+    if (error instanceof NotFoundError) notFound();
+    if (error instanceof ValidationError) {
+      return { fieldErrors: { dateSent: [error.message] }, values, submitId };
+    }
+    console.error("Mark as sent failed", error);
+    return { message: "We could not mark the application as sent. Try again in a moment.", values, submitId };
+  }
+
+  refresh();
+  return { submitId };
 }
 
 export type DeleteApplicationState = { message?: string };

@@ -1,5 +1,5 @@
 // Companies service: suggestions (US02-4) and the company page (US06).
-import { asc, eq, ilike, inArray } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db/client.ts";
 import { application, company, statusChange, user as userTable } from "../../db/schema.ts";
@@ -41,6 +41,8 @@ export async function companyStatistics(companyIds: string[]): Promise<Map<strin
   const ids = [...new Set(companyIds)];
   if (ids.length === 0) return new Map();
 
+  // Drafts are never in a statistic (US17-4): they have no date sent and were not sent
+  const sentOnly = and(inArray(application.companyId, ids), ne(application.currentStatus, "draft"));
   const [apps, changes] = await Promise.all([
     db
       .select({
@@ -51,12 +53,12 @@ export async function companyStatistics(companyIds: string[]): Promise<Map<strin
       })
       .from(application)
       .innerJoin(userTable, eq(userTable.id, application.userId))
-      .where(inArray(application.companyId, ids)),
+      .where(sentOnly),
     db
       .select({ applicationId: statusChange.applicationId, status: statusChange.status, changedOn: statusChange.changedOn })
       .from(statusChange)
       .innerJoin(application, eq(application.id, statusChange.applicationId))
-      .where(inArray(application.companyId, ids))
+      .where(sentOnly)
       .orderBy(asc(statusChange.changedOn), asc(statusChange.createdAt)),
   ]);
 
@@ -68,6 +70,7 @@ export async function companyStatistics(companyIds: string[]): Promise<Map<strin
   }
   const appsByCompany = new Map<string, StatApplication[]>();
   for (const a of apps) {
+    if (a.dateSent === null) continue; // only drafts, already filtered out (DB check)
     const list = appsByCompany.get(a.companyId) ?? [];
     list.push({ dateSent: a.dateSent, consent: a.consent, changes: changesByApp.get(a.id) ?? [] });
     appsByCompany.set(a.companyId, list);

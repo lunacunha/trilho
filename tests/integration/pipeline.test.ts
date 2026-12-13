@@ -135,9 +135,9 @@ describe("US03 / US04-6/7 / US05 — Pipeline", () => {
     });
   });
 
-  it("US03-4: a student with no applications gets five empty columns", async () => {
+  it("US03-4: a student with no applications gets six empty columns (Draft first, US17-2)", async () => {
     const { columns } = await getPipeline(ana, TODAY);
-    expect(columns).toEqual({ sent: [], in_process: [], interview: [], offer: [], closed: [] });
+    expect(columns).toEqual({ draft: [], sent: [], in_process: [], interview: [], offer: [], closed: [] });
   });
 
   it("US03-2: each card has company, role and days since sent (R10); Closed cards say Rejected or No response", async () => {

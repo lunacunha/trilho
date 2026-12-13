@@ -4,7 +4,7 @@ Companion to [`greenlight-api.yaml`](greenlight-api.yaml) (v1.0.0). The YAML is 
 
 ## When a review is requested
 
-Reviews are requested on **Draft** applications, before they are sent. "Draft" (a status before "Sent", with no date sent yet) is a SPEC change planned for phase 2; it is not in `SPEC.md` yet.
+Reviews are requested on **Draft** applications, before they are sent. "Draft" is a status before "Sent", with no date sent yet: see US17 in `SPEC.md` and decision 054. A draft's optional deadline maps to `job.deadline`.
 
 At most one active review (not `approved` or `cancelled`) per application + document type. A new one may be created after the previous one is approved or cancelled.
 

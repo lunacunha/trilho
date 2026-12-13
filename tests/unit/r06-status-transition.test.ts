@@ -63,4 +63,19 @@ describe("R6 — Status transitions", () => {
       check({ from: "in_process", to: "interview", lastChangeOn: "2026-10-18", changedOn: "2026-10-18" }),
     ).toEqual({ ok: true });
   });
+
+  it("R6 (US17-3): Draft is never selectable manually", () => {
+    for (const from of manual) {
+      expect(check({ from, to: "draft" }), `${from} → draft`).toEqual({ ok: false, reason: "not_manual" });
+    }
+  });
+
+  it("R6 (US17-3): a draft cannot move to any status through a status change (only 'Mark as sent')", () => {
+    for (const to of manual) {
+      expect(check({ from: "draft", to, dateSent: null, lastChangeOn: null }), `draft → ${to}`).toEqual({
+        ok: false,
+        reason: "draft",
+      });
+    }
+  });
 });

@@ -23,6 +23,8 @@ import { companyStatistics } from "./companies.ts";
 import {
   applicationInputSchema,
   dateSentAfterNextChangeMessage,
+  MARK_AS_SENT_FIRST_MESSAGE,
+  markAsSentSchema,
   statusChangeInputSchema,
   type ApplicationInput,
   type StatusChangeInput,
@@ -38,6 +40,7 @@ function requireStudent(user: CurrentUser): void {
 
 /** SPEC §4: which pipeline column each status belongs to. */
 const COLUMN_OF: Record<ApplicationStatus, PipelineColumn> = {
+  draft: "draft",
   sent: "sent",
   in_process: "in_process",
   interview: "interview",
@@ -104,8 +107,9 @@ function historyOf(tx: Executor, applicationId: string) {
     .orderBy(asc(statusChange.changedOn), asc(statusChange.createdAt));
 }
 
-/** US02-1/5/6: finds or creates the company (R11), inserts the application and its
- * initial status change in one transaction, and records `application_created`. */
+/** US02-1/5/6, US17-1: finds or creates the company (R11), inserts the application and, if it
+ * was sent, its initial status change, in one transaction; records `application_created`.
+ * A draft has no date sent and no status change until it is marked as sent (US17-3). */
 export async function createApplication(
   user: CurrentUser,
   input: ApplicationInput,
@@ -126,12 +130,15 @@ export async function createApplication(
         companyId,
         ...ids,
         roleTitle: data.roleTitle,
-        dateSent: data.dateSent,
-        currentStatus: "sent",
+        ...(data.sendState === "draft"
+          ? { currentStatus: "draft" as const, dateSent: null, deadline: data.deadline ?? null }
+          : { currentStatus: "sent" as const, dateSent: data.dateSent }),
       })
       .returning({ id: application.id });
 
-    await tx.insert(statusChange).values({ applicationId: app.id, status: "sent", changedOn: data.dateSent });
+    if (data.sendState !== "draft") {
+      await tx.insert(statusChange).values({ applicationId: app.id, status: "sent", changedOn: data.dateSent });
+    }
 
     await recordEvent(
       tx,
@@ -163,6 +170,7 @@ export async function getApplication(user: CurrentUser, id: string): Promise<App
         channel: channel.name,
         jobType: jobType.name,
         dateSent: application.dateSent,
+        deadline: application.deadline,
         currentStatus: application.currentStatus,
       })
       .from(application)
@@ -174,6 +182,7 @@ export async function getApplication(user: CurrentUser, id: string): Promise<App
     historyOf(db, owned.id),
   ]);
   if (!row) throw new NotFoundError(); // deleted between the two reads
+  const { dateSent } = row;
 
   return {
     id: owned.id,
@@ -182,20 +191,29 @@ export async function getApplication(user: CurrentUser, id: string): Promise<App
     sector: row.sector,
     channel: row.channel,
     jobType: row.jobType,
-    dateSent: row.dateSent,
+    dateSent,
+    deadline: row.deadline,
     currentStatus: row.currentStatus,
-    history: history.map((h) => ({
-      status: h.status,
-      changedOn: h.changedOn,
-      isAutomatic: h.isAutomatic,
-      daysAfterSent: daysBetween(row.dateSent, h.changedOn),
-    })),
+    // A draft has no status changes (US17), so the history is only built from a date sent
+    history:
+      dateSent === null
+        ? []
+        : history.map((h) => ({
+            status: h.status,
+            changedOn: h.changedOn,
+            isAutomatic: h.isAutomatic,
+            daysAfterSent: daysBetween(dateSent, h.changedOn),
+          })),
   };
 }
 
+export const ALREADY_SENT_MESSAGE = "This application was already sent";
+
 /**
- * US04-4: edits the six fields; never creates a status change. Editing the date sent also
- * moves the initial "Sent" change, which cannot pass the next status change.
+ * US04-4, US17-5: edits the fields; never creates a status change. Editing the date sent also
+ * moves the initial "Sent" change, which cannot pass the next status change. A draft is
+ * edited as a draft (fields and deadline); sending it is only done by `markAsSent`, and a
+ * sent application never goes back to Draft.
  */
 export async function updateApplication(
   user: CurrentUser,
@@ -208,6 +226,21 @@ export async function updateApplication(
 
   await withTransaction(async (tx) => {
     const owned = await ownedApplication(tx, user, id, { lock: true });
+    const isDraft = owned.currentStatus === "draft";
+    if (isDraft && data.sendState !== "draft") {
+      throw new ValidationError("sendState", MARK_AS_SENT_FIRST_MESSAGE);
+    }
+    if (data.sendState === "draft") {
+      if (!isDraft) throw new ValidationError("sendState", ALREADY_SENT_MESSAGE);
+      const ids = await listIds(tx, data);
+      const companyId = await findOrCreateCompany(tx, data.company);
+      await tx
+        .update(application)
+        .set({ companyId, ...ids, roleTitle: data.roleTitle, deadline: data.deadline ?? null })
+        .where(eq(application.id, owned.id));
+      return;
+    }
+
     const [initial, next] = await historyOf(tx, owned.id).limit(2);
     if (next && data.dateSent > next.changedOn) {
       throw new ValidationError("dateSent", dateSentAfterNextChangeMessage(next.changedOn));
@@ -251,7 +284,7 @@ export async function changeStatus(
       .from(statusChange)
       .where(eq(statusChange.applicationId, owned.id));
 
-    // R6 is enforced here, not only in the form
+    // R6 is enforced here, not only in the form (a draft is rejected: US17-3)
     const parsed = statusChangeInputSchema({
       currentStatus: owned.currentStatus,
       dateSent: owned.dateSent,
@@ -270,6 +303,31 @@ export async function changeStatus(
   });
 }
 
+/**
+ * US17-3: "Mark as sent" — a draft becomes Sent with the date sent given (today by default,
+ * not in the future), and its initial "Sent" status change is recorded, in one transaction.
+ * From then on it is an ordinary sent application (R1, R4, R5, statistics).
+ */
+export async function markAsSent(
+  user: CurrentUser,
+  id: string,
+  input: { dateSent: string },
+  today: string,
+): Promise<void> {
+  await withTransaction(async (tx) => {
+    // The row lock serialises two clicks on "Mark as sent"
+    const owned = await ownedApplication(tx, user, id, { lock: true });
+    if (owned.currentStatus !== "draft") throw new ValidationError("dateSent", ALREADY_SENT_MESSAGE);
+
+    const parsed = markAsSentSchema(today).safeParse(input);
+    if (!parsed.success) throw new ValidationError("dateSent", parsed.error.issues[0].message);
+    const { dateSent } = parsed.data;
+
+    await tx.update(application).set({ currentStatus: "sent", dateSent }).where(eq(application.id, owned.id));
+    await tx.insert(statusChange).values({ applicationId: owned.id, status: "sent", changedOn: dateSent });
+  });
+}
+
 /** US03, US05: applies R5, then returns the student's columns with R10 and R4/R12 reminders,
  * recording `reminder_triggered` for reminders shown for the first time. */
 export async function getPipeline(user: CurrentUser, today: string): Promise<Pipeline> {
@@ -284,22 +342,25 @@ export async function getPipeline(user: CurrentUser, today: string): Promise<Pip
       companyId: application.companyId,
       status: application.currentStatus,
       dateSent: application.dateSent,
+      deadline: application.deadline,
     })
     .from(application)
     .innerJoin(company, eq(company.id, application.companyId))
     .where(eq(application.userId, user.id))
+    // Drafts (no date sent) sort among themselves by creation, newest first
     .orderBy(desc(application.dateSent), desc(application.createdAt));
 
   const reminders = await evaluateReminders(user.id, rows, today);
 
-  const columns: Pipeline["columns"] = { sent: [], in_process: [], interview: [], offer: [], closed: [] };
+  const columns: Pipeline["columns"] = { draft: [], sent: [], in_process: [], interview: [], offer: [], closed: [] };
   for (const row of rows) {
     const card: PipelineCard = {
       id: row.id,
       companyName: row.companyName,
       roleTitle: row.roleTitle,
       status: row.status,
-      daysSinceSent: daysSinceSent(row.dateSent, today),
+      daysSinceSent: row.dateSent === null ? null : daysSinceSent(row.dateSent, today),
+      deadline: row.deadline,
       reminder: reminders.get(row.id) ?? null,
     };
     columns[COLUMN_OF[row.status]].push(card);

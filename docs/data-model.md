@@ -1,6 +1,6 @@
 # Trilho — Data model
 
-_Source: `db/schema.ts` · first migration `db/migrations/0000_*.sql` · Postgres (Neon)_
+_Source: `db/schema.ts` · migrations `db/migrations/0000_*.sql`, `0001_cold_wendigo.sql` (Draft, US17) · Postgres (Neon)_
 
 Column names are `snake_case` in Postgres (camelCase in TypeScript). Our tables use UUID primary keys (`gen_random_uuid()`); the Better Auth tables keep Better Auth's `text` ids, and every FK to `user.id` is `text`. Timestamps are `timestamp with time zone`; `date_sent` and `changed_on` are `date`.
 
@@ -16,7 +16,7 @@ erDiagram
     sector ||--o{ application : classifies
     channel ||--o{ application : "sent through"
     job_type ||--o{ application : classifies
-    application ||--|{ status_change : "history of"
+    application ||--o{ status_change : "history of (none while draft)"
     application ||--o{ reminder : has
     status_change ||--o| reminder : "starts quiet period of"
     application |o--o{ product_event : "referenced by"
@@ -58,7 +58,8 @@ erDiagram
         uuid channel_id FK
         uuid job_type_id FK
         text role_title "1-120 chars"
-        date date_sent
+        date date_sent "NULL only for a draft"
+        date deadline "optional, US17-5"
         application_status current_status
         timestamptz created_at
         timestamptz updated_at
@@ -98,7 +99,7 @@ erDiagram
 | Enum | Values |
 |---|---|
 | `user_role` | `student`, `career_service` |
-| `application_status` | `sent`, `in_process`, `interview`, `offer`, `rejected`, `no_response` |
+| `application_status` | `draft`, `sent`, `in_process`, `interview`, `offer`, `rejected`, `no_response` (`draft` added in `0001`, US17) |
 | `reminder_reason` | `company_median`, `fallback_14_days` |
 | `reminder_outcome` | `followup_done`, `dismissed` |
 | `event_name` | `application_form_opened`, `application_created`, `reminder_triggered`, `reminder_followup_done`, `reminder_dismissed` |
@@ -160,12 +161,15 @@ Loaded by the seed; not editable in the MVP.
 | `channel_id` | uuid | no | — | FK → `channel.id` **ON DELETE RESTRICT** |
 | `job_type_id` | uuid | no | — | FK → `job_type.id` **ON DELETE RESTRICT** |
 | `role_title` | text | no | — | **CHECK** `char_length BETWEEN 1 AND 120` |
-| `date_sent` | date | no | — | "Not in the future" is validated in Zod (depends on today) |
-| `current_status` | `application_status` | no | `'sent'` | Duplicates the last `status_change` on purpose (fast pipeline) |
+| `date_sent` | date | yes | — | `NULL` exactly when the application is a draft (US17). "Not in the future" is validated in Zod (depends on today) |
+| `deadline` | date | yes | — | Optional job deadline typed on a draft (US17-5); kept after it is sent |
+| `current_status` | `application_status` | no | `'sent'` | Duplicates the last `status_change` on purpose (fast pipeline). A draft has no `status_change` rows |
 | `created_at` | timestamptz | no | `now()` | |
 | `updated_at` | timestamptz | no | `now()` | Updated by Drizzle on update |
 
 Indexes: `application_user_id_idx` (`user_id`), `application_company_id_idx` (`company_id`).
+
+Check `application_draft_date_sent`: `(current_status::text = 'draft') = (date_sent IS NULL)` — a draft has no date sent and every other status has one (decision 054). The `::text` cast lets the migration that adds the `draft` enum value also create this check: Postgres does not allow a new enum value to be used in the transaction that adds it.
 
 ### `status_change`
 

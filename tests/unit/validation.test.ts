@@ -3,6 +3,7 @@ import {
   applicationInputSchema,
   DATE_SENT_FUTURE_MESSAGE,
   EMAIL_DOMAIN_MESSAGE,
+  markAsSentSchema,
   registrationSchema,
   statusChangeInputSchema,
   type StatusChangeContext,
@@ -144,6 +145,78 @@ describe("Application input (US02-2, US02-3, US02-7, SPEC §10)", () => {
   });
 });
 
+describe("Draft input (US17-1, US17-5)", () => {
+  const valid = {
+    company: "Lumen Energy",
+    roleTitle: "Operations Trainee",
+    sector: "Energy & Utilities",
+    channel: "Career Fair",
+    jobType: "Trainee programme",
+  };
+  const parse = (patch: Record<string, unknown>) => applicationInputSchema(TODAY).safeParse({ ...valid, ...patch });
+
+  it("US17-1: 'Sent' stays the default — without a choice, the date sent is still required", () => {
+    const result = parse({});
+    expect(result.success).toBe(false);
+    expect(Object.keys(fieldErrors(result))).toEqual(["dateSent"]);
+    const ok = parse({ dateSent: TODAY });
+    expect(ok.success && ok.data.sendState).toBe("sent");
+  });
+
+  it("US17-1: 'Not sent yet (draft)' is accepted without a date sent", () => {
+    const result = parse({ sendState: "draft" });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.sendState).toBe("draft");
+      expect(result.data).not.toHaveProperty("dateSent");
+    }
+  });
+
+  it("US17-1: a date sent submitted with a draft is ignored (the form may still post the hidden field)", () => {
+    const result = parse({ sendState: "draft", dateSent: "2026-11-30" });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data).not.toHaveProperty("dateSent");
+  });
+
+  it("US17-1: an unknown status choice is rejected", () => {
+    expect(fieldErrors(parse({ sendState: "interview", dateSent: TODAY })).sendState).toBeDefined();
+  });
+
+  it("US17-5: the deadline is optional; empty means no deadline", () => {
+    const result = parse({ sendState: "draft", deadline: "" });
+    expect(result.success && result.data.sendState === "draft" && result.data.deadline).toBe(null);
+  });
+
+  it("US17-5: a deadline in the future is accepted", () => {
+    const result = parse({ sendState: "draft", deadline: "2026-12-20" });
+    expect(result.success && result.data.sendState === "draft" && result.data.deadline).toBe("2026-12-20");
+  });
+
+  it("US17-5: an invalid deadline is rejected on the deadline field", () => {
+    expect(Object.keys(fieldErrors(parse({ sendState: "draft", deadline: "2026-02-30" })))).toEqual(["deadline"]);
+  });
+});
+
+describe("Mark as sent input (US17-3)", () => {
+  const parse = (input: Record<string, unknown>) => markAsSentSchema(TODAY).safeParse(input);
+
+  it("US17-3: today (the pre-filled date) is accepted", () => {
+    expect(parse({ dateSent: TODAY }).success).toBe(true);
+  });
+
+  it("US17-3: an earlier date is accepted (editable)", () => {
+    expect(parse({ dateSent: "2026-11-10" }).success).toBe(true);
+  });
+
+  it("US17-3: a date in the future → 'Date sent cannot be in the future'", () => {
+    expect(fieldErrors(parse({ dateSent: "2026-11-16" })).dateSent).toContain(DATE_SENT_FUTURE_MESSAGE);
+  });
+
+  it("US17-3: an empty date is rejected", () => {
+    expect(fieldErrors(parse({ dateSent: "" })).dateSent).toBeDefined();
+  });
+});
+
 describe("Status change input (US04-2, US04-3, R6)", () => {
   const ctx: StatusChangeContext = {
     currentStatus: "sent",
@@ -184,6 +257,14 @@ describe("Status change input (US04-2, US04-3, R6)", () => {
       { currentStatus: "in_process", lastChangeOn: "2026-10-18" },
     );
     expect(fieldErrors(result).changedOn).toBeDefined();
+  });
+
+  it("US17-3: a draft cannot use the status change form — 'Mark the application as sent first'", () => {
+    const result = parse(
+      { status: "in_process", changedOn: TODAY },
+      { currentStatus: "draft", dateSent: null, lastChangeOn: null },
+    );
+    expect(fieldErrors(result).status).toContain("Mark the application as sent first");
   });
 
   it("US04-8: from No response, a manual status is accepted (late reply)", () => {

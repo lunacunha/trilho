@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { buttonClass } from "@/components/form-field";
 import { PIPELINE_COLUMNS, type PipelineColumn } from "@/lib/fixed-lists";
-import { lisbonToday } from "@/lib/rules/dates";
+import { formatDisplayDate, lisbonToday } from "@/lib/rules/dates";
 import { getPipeline } from "@/lib/services/applications";
 import type { PipelineCard } from "@/lib/services/types";
 import { requireArea } from "@/lib/session";
@@ -14,6 +14,7 @@ import { ReminderActions } from "./reminder-actions";
 export const metadata: Metadata = { title: "Pipeline · Trilho" };
 
 const COLUMN_LABELS: Record<PipelineColumn, string> = {
+  draft: "Draft",
   sent: "Sent",
   in_process: "In process",
   interview: "Interview",
@@ -21,7 +22,7 @@ const COLUMN_LABELS: Record<PipelineColumn, string> = {
   closed: "Closed",
 };
 
-// S1 · US03, US05
+// S1 · US03, US05, US17
 export default function PipelinePage() {
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-10">
@@ -57,7 +58,7 @@ async function PipelineContent() {
           </Link>
         </section>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {PIPELINE_COLUMNS.map((column) => (
             <section key={column} aria-labelledby={`column-${column}`} className="rounded-lg bg-surface-muted p-3">
               <h2 id={`column-${column}`} className="mb-3 font-semibold text-accent">
@@ -96,9 +97,16 @@ function ApplicationCard({ card }: { card: PipelineCard }) {
       >
         <p className="font-semibold">{card.companyName}</p>
         <p className={`text-sm ${muted}`}>{card.roleTitle}</p>
-        <p className={`mt-1 text-sm ${muted}`}>
-          {card.daysSinceSent} {card.daysSinceSent === 1 ? "day" : "days"}
-        </p>
+        {card.daysSinceSent === null ? (
+          <p className={`mt-1 text-sm ${muted}`}>Not sent yet</p>
+        ) : (
+          <p className={`mt-1 text-sm ${muted}`}>
+            {card.daysSinceSent} {card.daysSinceSent === 1 ? "day" : "days"}
+          </p>
+        )}
+        {card.status === "draft" && card.deadline && (
+          <p className={`mt-1 text-sm ${muted}`}>Deadline {formatDisplayDate(card.deadline)}</p>
+        )}
         {card.status === "rejected" && <p className="mt-1 text-sm font-medium text-danger">Rejected</p>}
         {card.status === "no_response" && <p className={`mt-1 text-sm font-medium ${muted}`}>No response</p>}
       </Link>

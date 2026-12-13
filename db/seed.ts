@@ -561,6 +561,41 @@ async function main() {
     });
   }
 
+  // Drafts for the demo account (US17): not sent yet, no status changes, never in a statistic,
+  // so they are kept out of `apps` (which feeds the statistics and checks above).
+  const draftRng = mulberry32(SEED + 970_000);
+  const demoDrafts = [
+    { company: "Lumen Energy", channel: "Company portal", jobType: "Full-time", role: "Energy Data Analyst", createdAgo: 2, deadline: addDays(TODAY, 10) },
+    { company: "Douro Software", channel: "Referral", jobType: "Professional internship", role: "Backend Developer Intern", createdAgo: 1, deadline: null },
+  ] as const satisfies readonly { company: string; channel: Channel; jobType: JobType; role: string; createdAgo: number; deadline: string | null }[];
+  for (const d of demoDrafts) {
+    const id = uuid(draftRng);
+    const uid = userId(DEMO.key);
+    const createdAt = at(ago(d.createdAgo), randInt(draftRng, 9, 21), randInt(draftRng, 0, 59));
+    applicationRows.push({
+      id,
+      userId: uid,
+      companyId: companyIds.get(d.company)!,
+      sectorId: sectorIds.get(COMPANIES.find((p) => p.name === d.company)!.sector as (typeof SECTORS)[number])!,
+      channelId: channelIds.get(d.channel)!,
+      jobTypeId: jobTypeIds.get(d.jobType)!,
+      roleTitle: d.role,
+      dateSent: null,
+      deadline: d.deadline,
+      currentStatus: "draft",
+      createdAt,
+      updatedAt: createdAt,
+    });
+    // Saving a draft is a completed form (M1/M2, decision 054)
+    const formSessionId = uuid(draftRng);
+    const openedAt = new Date(createdAt.getTime() - randInt(draftRng, 10, 90) * 1000);
+    noteActivity(DEMO.key, openedAt);
+    eventRows.push(
+      { userId: uid, name: "application_form_opened", properties: { form_session_id: formSessionId }, createdAt: openedAt },
+      { userId: uid, name: "application_created", applicationId: id, properties: { application_id: id, form_session_id: formSessionId }, createdAt },
+    );
+  }
+
   // Abandoned forms (M2): opened, never saved
   const abandonRng = mulberry32(SEED + 990_000);
   const ABANDONED = 30;
@@ -668,6 +703,9 @@ async function main() {
       if (quiet >= days) note = `reminder (${reason}, threshold ${days} d)`;
     }
     console.log(`  ${app.company.padEnd(22)} ${last.status.padEnd(11)} quiet ${String(quiet).padStart(3)} d  ${note}`);
+  }
+  for (const d of demoDrafts) {
+    console.log(`  ${d.company.padEnd(22)} ${"draft".padEnd(11)} ${d.deadline ? `deadline ${d.deadline}` : "no deadline"}`);
   }
   console.log(`\nAll seeded users share the password from SEED_PASSWORD. Data is fictional.`);
 }

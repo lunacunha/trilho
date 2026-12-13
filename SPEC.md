@@ -1,6 +1,6 @@
 # Trilho — Specification
 
-_Version 1.0 · 15 Nov 2026 · Source of truth for the MVP._
+_Version 1.1 · 13 Dec 2026 (adds Draft, US17) · Source of truth for the MVP._
 
 Related documents: [`docs/product/mvp-scope.md`](docs/product/mvp-scope.md) (scope, hypotheses, metrics) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/decisions.md`](docs/decisions.md)
 
@@ -12,8 +12,9 @@ Trilho is a web app where FEUP master's students log their job applications, see
 
 | Term | Meaning |
 |---|---|
-| Application | A job application logged by a student: company, role, sector, channel, job type, date sent, current status. |
-| Status change | A dated record of an application moving to a status. Every application has at least one (the initial "Sent"). |
+| Application | A job application logged by a student: company, role, sector, channel, job type, date sent, current status. A draft has no date sent and may have a deadline. |
+| Draft | An application saved before it is sent (US17): no date sent, no status changes, never in any statistic. It becomes an ordinary "Sent" application when the student marks it as sent. |
+| Status change | A dated record of an application moving to a status. Every **sent** application has at least one (the initial "Sent"). A draft has none until it is marked as sent. |
 | Consenting student | A student whose consent to share anonymised data is **currently** `true`. |
 | First response | See R1. |
 | Response time | Days between the date sent and the first response (R1). |
@@ -40,14 +41,15 @@ A student can never see, edit or infer another student's individual data. Author
 
 | Status | Set by | Pipeline column |
 |---|---|---|
-| Sent | Student (on creation, or manually) | Sent |
+| Draft | Student (on creation only, US17) | Draft |
+| Sent | Student (on creation, manually, or with "Mark as sent") | Sent |
 | In process | Student | In process |
 | Interview | Student | Interview |
 | Offer | Student | Offer |
 | Rejected | Student | Closed |
 | No response | **System only** (R5) | Closed |
 
-Transitions follow R6.
+Transitions follow R6. A draft leaves "Draft" only through "Mark as sent" (US17-3); no application ever goes back to "Draft".
 
 ## 5. Fixed lists
 
@@ -87,7 +89,7 @@ _Example:_ company without statistic; 14 days → reminder; 13 days → no remin
 _Example:_ last change on 1 Sep; the student opens the pipeline on 15 Nov → "No response", recorded on 31 Oct.
 _Example:_ application in "Interview" since 1 Sep → unchanged.
 
-**R6 — Status transitions.** A student can move an application freely between the manual statuses (Sent, In process, Interview, Offer, Rejected), in any direction, to correct mistakes. "No response" is never selectable manually. An application in "No response" can move to any manual status (late reply). Every change creates a status change record. The date of the change is pre-filled with today; the student only changes it if the reply came on another day. It cannot be in the future or before the date sent. It also cannot be before the application's previous status change, so the history stays in chronological order. Changing to the status the application already has (e.g. Sent → Sent) is rejected: it is not a real change and would reset the reminder's quiet period (R12). The service enforces this rule itself, not only the form.
+**R6 — Status transitions.** A student can move an application freely between the manual statuses (Sent, In process, Interview, Offer, Rejected), in any direction, to correct mistakes. "No response" is never selectable manually. An application in "No response" can move to any manual status (late reply). Every change creates a status change record. The date of the change is pre-filled with today; the student only changes it if the reply came on another day. It cannot be in the future or before the date sent. It also cannot be before the application's previous status change, so the history stays in chronological order. Changing to the status the application already has (e.g. Sent → Sent) is rejected: it is not a real change and would reset the reminder's quiet period (R12). "Draft" is never selectable, and a draft cannot change status this way: it is sent only with "Mark as sent" (US17-3). The service enforces this rule itself, not only the form.
 
 **R7 — Reply rate (dashboard).** Applications with a first response (R1) ÷ all applications, counting only consenting students.
 _Example:_ 20 applications to Northwind, 7 with a first response → 35%.
@@ -100,7 +102,7 @@ _Example:_ today 15 Nov; last activity 20 Oct → active; last activity 10 Oct �
 _Boundary:_ the window is today plus the 29 previous days. Today 15 Nov → 17 Oct is active; 16 Oct is not.
 _Activity dates:_ the moment the student acted in Trilho (application created, status change recorded), in Lisbon time — not the dates she typed in. Automatic "No response" changes (R5) are not activity.
 
-**R10 — Days since sent (pipeline card).** Today − date sent, in calendar days.
+**R10 — Days since sent (pipeline card).** Today − date sent, in calendar days. A draft has no date sent, so its card says "Not sent yet" instead.
 _Example:_ sent on 1 Nov, today 15 Nov → "14 days".
 
 **R11 — Company name normalisation.** Two company names are the same company if they are equal after: trimming leading/trailing spaces, collapsing repeated inner spaces, and converting to lowercase. The display name is the first version typed (trimmed).
@@ -127,7 +129,9 @@ _As a student, I want to register with my university email and choose whether to
 ### US02 — Log an application
 _As a student, I want to log an application in under 30 seconds, so that I don't waste time organising._
 
-- **US02-1 Save a complete application.** Given a logged-in student on the new application form, when she fills company "Lumen Energy", role "Operations Trainee", a sector, a channel, a job type, keeps the date (today) and saves, then the application is created with status "Sent", an initial status change ("Sent", date sent) is recorded, and she returns to the pipeline where it appears under "Sent".
+The form also lets the student save an application that is not sent yet (US17). "Sent" stays selected by default, so logging a sent application takes the same steps as before.
+
+- **US02-1 Save a complete application.** Given a logged-in student on the new application form, when she fills company "Lumen Energy", role "Operations Trainee", a sector, a channel, a job type, keeps the status "Sent" (the default) and the date (today) and saves, then the application is created with status "Sent", an initial status change ("Sent", date sent) is recorded, and she returns to the pipeline where it appears under "Sent".
 - **US02-2 Missing field.** Given the form, when she saves with any required field empty, then an error is shown next to that field, nothing is saved, and the values already typed are kept.
 - **US02-3 Date sent.** The date defaults to today. A date in the future is rejected with "Date sent cannot be in the future".
 - **US02-4 Company suggestions.** Given companies "Lumen Energy" and "Lusíadas Saúde" exist, when she types "lu", then both are suggested (case-insensitive "contains" match, maximum 5 suggestions).
@@ -138,7 +142,7 @@ _As a student, I want to log an application in under 30 seconds, so that I don't
 ### US03 — See my pipeline
 _As a student, I want to see all my applications grouped by status, so that I know where each one stands._
 
-- **US03-1 Columns and counts.** Given a student with 3 Sent, 2 In process, 1 Interview, 1 Offer, 1 Rejected and 1 No response, when she opens the pipeline, then she sees the columns Sent (3), In process (2), Interview (1), Offer (1), Closed (2).
+- **US03-1 Columns and counts.** Given a student with 3 Sent, 2 In process, 1 Interview, 1 Offer, 1 Rejected and 1 No response, when she opens the pipeline, then she sees the columns Sent (3), In process (2), Interview (1), Offer (1), Closed (2), after the Draft column (US17-2).
 - **US03-2 Card content.** Each card shows company, role and days since sent (R10). Cards in "Closed" also show whether they are "Rejected" or "No response". Within each column, cards are ordered by date sent, newest first.
 - **US03-3 Only my applications.** Given another student has applications, then they never appear in this student's pipeline. Opening another student's application by URL shows "Not found" (the app does not reveal that it exists).
 - **US03-4 Empty pipeline.** Given a student with no applications, then the pipeline shows a short message and a "Log your first application" button.
@@ -197,15 +201,26 @@ _As a student, I want to withdraw consent and delete my data, so that I can exer
 - **US08-3 Delete account.** When she chooses "Delete my account" and confirms, then her account, applications, status history, reminder reactions and product events are deleted, she is logged out, and she sees "Your account and data were deleted".
 - **US08-4 After deletion.** Logging in with the deleted account fails. The same email can register again as a new, empty account.
 
+### US17 — Save an application as a draft
+_As a student, I want to save an application before I send it, so that I can prepare it (and later have its documents reviewed) and still see it in my pipeline._
+
+Added for the Greenlight integration (decision 054): document reviews happen before an application is sent.
+
+- **US17-1 Choose "Not sent yet".** The new application form has a status choice: "Sent" (selected by default) or "Not sent yet (draft)". With "Not sent yet", the Date sent field is not shown and the application is saved with status "Draft", no date sent and no status change. All other fields and their validation are the same as US02. `application_created` is recorded as for any save (SPEC §9).
+- **US17-2 Draft column.** The pipeline shows a "Draft" column before "Sent", with its count. A draft card shows company, role and "Not sent yet" (instead of days since sent, R10), and its deadline if it has one. Drafts are ordered by when they were saved, newest first.
+- **US17-3 Mark as sent.** The detail page of a draft has "Mark as sent" instead of the status change form, with a date sent pre-filled with today that the student can change (not in the future, as US02-3). On confirm, the status becomes "Sent", the date sent is set, and the initial "Sent" status change is recorded with that date, in one transaction. From then on it is an ordinary sent application (R1, R4, R5, US04). An application that is not a draft cannot be marked as sent again, and editing (US04-4) never sends a draft nor turns a sent application back into a draft. Before it is sent, the history is empty.
+- **US17-4 Drafts never count.** A draft is excluded from: company response times (R2, R3); follow-up reminders (R4, R12); the 60-day "No response" rule (R5); the Career Service dashboard (R7, R8, median time to first reply, and R9 — saving a draft is not activity); the product metrics M6 and M7 (`npm run metrics`). M1/M2 measure the form, so saving a draft counts there as a completed form. Once marked as sent, the application counts like any other.
+- **US17-5 Deadline (optional).** A draft may have a job deadline (a date, optional, may be in the future). It is shown on the card and the detail page, can be edited while the application is a draft, and is kept when the application is marked as sent.
+
 ## 8. Screens and routes
 
 | Screen | Route | Stories |
 |---|---|---|
 | Register / Log in / Verify email | `/register`, `/login`, `/verify-email` | US01 |
 | Consent | `/onboarding/consent` | US01 |
-| S1 Pipeline | `/pipeline` | US03, US05 |
-| S2 New application | `/applications/new` | US02 |
-| S3 Application detail | `/applications/[id]` | US04 |
+| S1 Pipeline | `/pipeline` | US03, US05, US17 |
+| S2 New application | `/applications/new` | US02, US17 |
+| S3 Application detail | `/applications/[id]` | US04, US17 |
 | S4 Company page | `/companies/[id]` | US06 |
 | Privacy settings | `/settings/privacy` | US08 |
 | S5 Career Service dashboard | `/admin/overview` | US07 |
@@ -218,7 +233,7 @@ Recorded for the metrics in `docs/product/mvp-scope.md`. Each event stores: name
 | Event | When | Properties |
 |---|---|---|
 | `application_form_opened` | The new application form is shown in the browser (not on server render or link prefetch) | `form_session_id` |
-| `application_created` | An application is saved | `application_id`, `form_session_id` |
+| `application_created` | An application is saved (sent or draft) | `application_id`, `form_session_id` |
 | `reminder_triggered` | A reminder is shown for the first time in a quiet period | `application_id`, `reason` (`company_median` or `fallback_14_days`), `threshold_days` |
 | `reminder_followup_done` | "Follow-up done" is clicked | `application_id` |
 | `reminder_dismissed` | "Dismiss" is clicked | `application_id` |
@@ -229,7 +244,8 @@ Recorded for the metrics in `docs/product/mvp-scope.md`. Each event stores: name
 
 - Company and role: required, 1–120 characters after trimming.
 - Sector, channel, job type: required, from the fixed lists.
-- Date sent: required, not in the future.
+- Date sent: required, not in the future — except for a draft, which has none (US17-1). "Mark as sent" applies the same check (US17-3).
+- Deadline (drafts only): optional, a valid date (US17-5).
 - Validation runs on the server for every request; the form shows the same messages next to each field.
 - Errors shown to users are short and actionable; technical details are only logged on the server.
 - A resource that does not exist or does not belong to the user → "Not found".

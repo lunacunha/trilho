@@ -21,9 +21,12 @@ export type ApplicationDetail = {
   sector: string;
   channel: string;
   jobType: string;
-  dateSent: string;
+  /** NULL for a draft (US17). */
+  dateSent: string | null;
+  /** Optional job deadline (US17-5). */
+  deadline: string | null;
   currentStatus: ApplicationStatus;
-  /** Chronological order. */
+  /** Chronological order. Empty for a draft (US17). */
   history: HistoryEntry[];
 };
 
@@ -32,8 +35,10 @@ export type PipelineCard = {
   companyName: string;
   roleTitle: string;
   status: ApplicationStatus;
-  /** R10 */
-  daysSinceSent: number;
+  /** R10. NULL for a draft, which has no date sent (US17-2). */
+  daysSinceSent: number | null;
+  /** Optional job deadline (US17-5). */
+  deadline: string | null;
   reminder: { daysQuiet: number; reason: ReminderReason } | null;
 };
 

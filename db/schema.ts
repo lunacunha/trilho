@@ -24,6 +24,8 @@ import {
 export const userRole = pgEnum("user_role", ["student", "career_service"]);
 
 export const applicationStatus = pgEnum("application_status", [
+  // Not sent yet (US17): no date sent, no status changes, never in a statistic
+  "draft",
   "sent",
   "in_process",
   "interview",
@@ -190,8 +192,11 @@ export const application = pgTable(
       .notNull()
       .references(() => jobType.id, { onDelete: "restrict" }),
     roleTitle: text("role_title").notNull(),
-    // "Not in the future" depends on today, so it is validated in Zod, not here
-    dateSent: date("date_sent", { mode: "string" }).notNull(),
+    // "Not in the future" depends on today, so it is validated in Zod, not here.
+    // NULL exactly when the application is a draft (US17, check below)
+    dateSent: date("date_sent", { mode: "string" }),
+    // Optional job deadline, typed on a draft (US17-5); kept after the application is sent
+    deadline: date("deadline", { mode: "string" }),
     // Duplicates the last status_change on purpose (fast pipeline)
     currentStatus: applicationStatus("current_status").notNull().default("sent"),
     ...timestamps,
@@ -204,6 +209,12 @@ export const application = pgTable(
     index("application_user_id_idx").on(t.userId),
     index("application_company_id_idx").on(t.companyId),
     check("application_role_title_length", sql`char_length(${t.roleTitle}) BETWEEN 1 AND 120`),
+    // US17: draft ⇔ no date sent. The ::text cast avoids using the new enum value in the
+    // migration that adds it (Postgres rejects that inside one transaction).
+    check(
+      "application_draft_date_sent",
+      sql`((${t.currentStatus})::text = 'draft') = (${t.dateSent} IS NULL)`,
+    ),
   ],
 );
 

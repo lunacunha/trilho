@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/db/client";
 import * as s from "@/db/schema";
 import { parseMetricsSql } from "@/scripts/metrics-sql";
-import { createCompany, createUser, insertApplication, resetDatabase, type TestUser } from "./helpers";
+import { createCompany, createUser, insertApplication, insertDraft, resetDatabase, type TestUser } from "./helpers";
 
 // Runs the real queries from docs/product/metrics.sql. They use now(), so fixture
 // timestamps are relative to the real clock (not the fixed TODAY of other tests).
@@ -211,6 +211,17 @@ describe("Product metrics (docs/product/metrics.sql)", () => {
       const [row] = await metric("M6");
       expect([num(row.activated), num(row.eligible), num(row.rate_pct)]).toEqual([1, 2, 50]);
     });
+
+    it("US17-4 (M6): drafts are not applications — 2 sent + 1 draft in the first week does not activate", async () => {
+      const reg10 = ago(10 * DAY);
+      const student = await createUser();
+      await registeredAt(student, reg10);
+      for (const d of [1, 2]) await appAt(student, lumen, plus(reg10, d * DAY));
+      await insertDraft({ user: student, company: lumen, createdAt: plus(reg10, 3 * DAY) });
+
+      const [row] = await metric("M6");
+      expect([num(row.activated), num(row.eligible)]).toEqual([0, 1]);
+    });
   });
 
   describe("M7 — week-4 retention", () => {
@@ -249,6 +260,14 @@ describe("Product metrics (docs/product/metrics.sql)", () => {
 
       const [row] = await metric("M7");
       expect([num(row.retained), num(row.eligible), num(row.rate_pct)]).toEqual([2, 4, 50]);
+    });
+
+    it("US17-4 (M7): creating a draft in days 22–28 is not activity", async () => {
+      const student = await activatedStudent(40);
+      await insertDraft({ user: student.user, company: lumen, createdAt: plus(student.reg, 25 * DAY) });
+
+      const [row] = await metric("M7");
+      expect([num(row.retained), num(row.eligible)]).toEqual([0, 1]);
     });
   });
 });

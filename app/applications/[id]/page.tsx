@@ -8,19 +8,23 @@ import { STATUS_LABELS } from "@/lib/fixed-lists";
 import { formatDisplayDate, lisbonToday } from "@/lib/rules/dates";
 import { getApplication } from "@/lib/services/applications";
 import { NotFoundError } from "@/lib/services/errors";
+import { listReviews, NOT_A_DRAFT_MESSAGE, type ReviewListItem } from "@/lib/services/reviews";
 import type { ApplicationDetail } from "@/lib/services/types";
 import { requireArea } from "@/lib/session";
 import { changeStatusAction, deleteApplicationAction, markAsSentAction, updateApplicationAction } from "./actions";
 import { DeleteApplication } from "./delete-application";
 import { EditApplicationForm } from "./edit-application-form";
 import { MarkAsSentForm } from "./mark-as-sent-form";
+import { RequestReviewForm } from "./request-review-form";
+import { requestReviewAction } from "./review-actions";
+import { ReviewList } from "./review-list";
 import { StatusChangeForm } from "./status-change-form";
 
 export const metadata: Metadata = { title: "Application · Trilho" };
 
 type Props = { params: Promise<{ id: string }> };
 
-// S3 · US04, US17
+// S3 · US04, US17, US20
 export default function ApplicationPage({ params }: Props) {
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-10">
@@ -43,8 +47,10 @@ async function ApplicationContent({ params }: Props) {
   const today = lisbonToday(new Date());
 
   let detail: ApplicationDetail;
+  let reviews: ReviewListItem[];
   try {
-    detail = await getApplication(user, id);
+    // Stored review state only: Greenlight is never called on page load (decision 059)
+    [detail, reviews] = await Promise.all([getApplication(user, id), listReviews(user, id)]);
   } catch (error) {
     if (error instanceof NotFoundError) notFound(); // US03-3: same page for missing and foreign ids
     throw error;
@@ -103,6 +109,23 @@ async function ApplicationContent({ params }: Props) {
             currentStatus={detail.currentStatus}
             action={changeStatusAction.bind(null, detail.id)}
           />
+        </section>
+      )}
+
+      {/* US20-6: a sent application shows its reviews read-only, and nothing when it has none */}
+      {(isDraft || reviews.length > 0) && (
+        <section aria-labelledby="document-review" className="mb-8">
+          <h2 id="document-review" className="mb-3 text-lg font-semibold">
+            Document review
+          </h2>
+          {isDraft ? (
+            <div className="mb-4">
+              <RequestReviewForm action={requestReviewAction.bind(null, detail.id)} />
+            </div>
+          ) : (
+            <p className="mb-3 text-sm text-fg-muted">{NOT_A_DRAFT_MESSAGE}</p>
+          )}
+          <ReviewList reviews={reviews} isDraft={isDraft} />
         </section>
       )}
 

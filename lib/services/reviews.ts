@@ -2,12 +2,14 @@
 // - US18: kept in sync by Greenlight's webhook (decision 055).
 // - US19: requested, opened, caught up (R15) and cancelled through Greenlight's API
 //   (`lib/greenlight/client.ts`, decisions 056–058).
+// - US20: listed for the detail page (stored state only; Greenlight is never called on load,
+//   decision 059).
 //
 // Authorization: the webhook has no Trilho user. Its caller is Greenlight, authenticated by
 // the R13 signature in the route handler before this service is called. The event can only
 // touch the review it names, and only if that review belongs to the application it names.
 // Every other function receives the current user and only touches that student's reviews.
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, withTransaction } from "../../db/client.ts";
 import {
@@ -19,6 +21,7 @@ import {
   user as userTable,
   webhookEvent,
   type ReviewDocumentType,
+  type ReviewStatus,
 } from "../../db/schema.ts";
 import {
   cancelReviewRequest,
@@ -99,6 +102,14 @@ const idSchema = z.uuid();
 const documentTypeSchema = z.enum(reviewDocumentType.enumValues);
 const TERMINAL = [...TERMINAL_REVIEW_STATUSES];
 const isKnownStatus = (status: string) => (REVIEW_STATUSES as readonly string[]).includes(status);
+/** Contract limit of `student.displayName` (greenlight-api.yaml). */
+export const DISPLAY_NAME_MAX = 200;
+
+/** Cuts a name to the contract limit, counting characters (code points) as JSON Schema does. */
+export function contractDisplayName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= DISPLAY_NAME_MAX ? name : chars.slice(0, DISPLAY_NAME_MAX).join("");
+}
 
 function requireStudent(user: CurrentUser): void {
   if (user.role !== "student") throw new AccessDeniedError();
@@ -222,7 +233,7 @@ export async function requestReview(
         jobType: app.jobType,
         ...(app.deadline ? { deadline: app.deadline } : {}),
       },
-      student: { externalUserId: user.id, displayName: app.studentName },
+      student: { externalUserId: user.id, displayName: contractDisplayName(app.studentName) },
     });
   } catch (error) {
     if (error instanceof GreenlightConflictError) throw new ConflictError(ACTIVE_REVIEW_MESSAGE);
@@ -261,6 +272,46 @@ export async function requestReview(
     if (isUniqueViolation(error)) throw new ConflictError(ACTIVE_REVIEW_MESSAGE);
     throw error;
   }
+}
+
+/** A review as the detail page shows it (US20-3). Never Greenlight's id or an access link. */
+export type ReviewListItem = {
+  id: string;
+  documentType: ReviewDocumentType;
+  status: ReviewStatus;
+  currentStep: number | null;
+  totalSteps: number;
+  currentStepName: string | null;
+  latestVersion: number | null;
+  approvedVersion: number | null;
+};
+
+/**
+ * US20-3: the reviews of one of the student's applications, newest first, as stored in
+ * Trilho (no call to Greenlight). Missing, malformed or another student's id → NotFoundError.
+ */
+export async function listReviews(user: CurrentUser, applicationId: string): Promise<ReviewListItem[]> {
+  requireStudent(user);
+  if (!idSchema.safeParse(applicationId).success) throw new NotFoundError();
+  const [owned] = await db
+    .select({ id: application.id })
+    .from(application)
+    .where(and(eq(application.id, applicationId), eq(application.userId, user.id)));
+  if (!owned) throw new NotFoundError();
+  return db
+    .select({
+      id: reviewRequest.id,
+      documentType: reviewRequest.documentType,
+      status: reviewRequest.status,
+      currentStep: reviewRequest.currentStep,
+      totalSteps: reviewRequest.totalSteps,
+      currentStepName: reviewRequest.currentStepName,
+      latestVersion: reviewRequest.latestVersion,
+      approvedVersion: reviewRequest.approvedVersion,
+    })
+    .from(reviewRequest)
+    .where(eq(reviewRequest.applicationId, owned.id))
+    .orderBy(desc(reviewRequest.createdAt), desc(reviewRequest.id));
 }
 
 /** The student's review (through its application), or NotFoundError — same for missing, malformed and others'. */

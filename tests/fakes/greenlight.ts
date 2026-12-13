@@ -4,7 +4,9 @@
 // the four endpoints, Bearer auth, Idempotency-Key replay, problem+json errors, and switches
 // that make the next requests fail (slow, 401, 500, 503 + Retry-After, 409, malformed).
 // It also plays the reviewer: `emit()` changes a review and sends Trilho a webhook signed
-// with R13, and `/portal/r/{id}` is a tiny page with buttons that do the same.
+// with R13, and `/portal/r/{id}` is a tiny page with buttons that do the same. Like Greenlight
+// (contract: cancel), a cancel through the API is followed by a signed `cancelled` webhook,
+// sent after the reply; `settled()` waits for such deliveries.
 //
 // Used by the tests (random port, webhooks delivered straight to the route handler) and by
 // `npm run fake:greenlight` (localhost:4010, webhooks over HTTP to the dev server).
@@ -104,6 +106,11 @@ export type FakeGreenlight = {
   onRequest(hook: ((request: RecordedRequest) => Promise<void> | void) | null): void;
   /** Applies a reviewer action and sends the signed webhook. Returns Trilho's answer (null: not delivered). */
   emit(reviewId: string, action: FakeAction): Promise<{ event: WebhookEvent; status: number | null }>;
+  /** Webhooks sent on their own after an API call (the `cancelled` after a cancel), with Trilho's answer. */
+  sentAfterApi: { event: WebhookEvent; status: number | null }[];
+  /** Waits until every webhook sent after an API call has been delivered (or failed). */
+  settled(): Promise<void>;
+  /** Waits for pending deliveries, then stops the server. */
   close(): Promise<void>;
 };
 
@@ -206,6 +213,8 @@ function publicReview(review: FakeReview) {
 // ---------- Server ----------
 
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
+/** A reply, and what to do once it is sent (only for the original request, never a replay). */
+type Handled = { reply: Reply; afterReply?: () => void };
 
 function problem(status: number, title: string, detail: string): Reply {
   return { status, body: { type: "about:blank", title, status, detail } };
@@ -246,19 +255,17 @@ export async function startFakeGreenlight(options: FakeGreenlightOptions): Promi
   /** Access-link tokens → review id and expiry. */
   const tokens = new Map<string, { reviewId: string; expiresAt: number }>();
   let hook: ((request: RecordedRequest) => Promise<void> | void) | null = null;
+  const pending = new Set<Promise<void>>();
+  const sentAfterApi: { event: WebhookEvent; status: number | null }[] = [];
   let counter = 0;
   let eventCounter = 0;
   let baseUrl = "";
 
   const nowIso = () => new Date().toISOString();
 
-  async function emit(reviewId: string, action: FakeAction): Promise<{ event: WebhookEvent; status: number | null }> {
-    const review = reviews.get(reviewId);
-    if (!review) throw new Error(`Unknown review ${reviewId}`);
+  /** Builds the event for the review's current state and sends it signed (R13). */
+  async function sendEvent(review: FakeReview, type: string): Promise<{ event: WebhookEvent; status: number | null }> {
     if (!options.webhookSecret) throw new Error("The fake needs webhookSecret to send webhooks.");
-    const type = applyAction(review, action);
-    review.sequence += 1;
-    review.updatedAt = nowIso();
     eventCounter += 1;
     const event: WebhookEvent = {
       eventId: `evt_fake_${eventCounter}_${randomUUID().slice(0, 8)}`,
@@ -288,7 +295,36 @@ export async function startFakeGreenlight(options: FakeGreenlightOptions): Promi
     }
   }
 
-  function handleApi(method: string, path: string, body: unknown): Reply {
+  async function emit(reviewId: string, action: FakeAction): Promise<{ event: WebhookEvent; status: number | null }> {
+    const review = reviews.get(reviewId);
+    if (!review) throw new Error(`Unknown review ${reviewId}`);
+    if (!options.webhookSecret) throw new Error("The fake needs webhookSecret to send webhooks.");
+    const type = applyAction(review, action);
+    review.sequence += 1;
+    review.updatedAt = nowIso();
+    return sendEvent(review, type);
+  }
+
+  /** Sends a webhook on its own, after the API reply (never awaited by the request). */
+  function sendAfterReply(review: FakeReview, type: string): void {
+    if (!options.webhookSecret) return; // a fake without a secret sends no webhooks
+    const delivery = sendEvent(review, type).then((result) => {
+      sentAfterApi.push(result);
+    });
+    pending.add(delivery);
+    void delivery.finally(() => pending.delete(delivery));
+  }
+
+  async function settled(): Promise<void> {
+    while (pending.size > 0) await Promise.allSettled([...pending]);
+  }
+
+  function handleApi(method: string, path: string, body: unknown): Handled {
+    const handled = handleApiReply(method, path, body);
+    return "reply" in handled ? handled : { reply: handled };
+  }
+
+  function handleApiReply(method: string, path: string, body: unknown): Reply | Handled {
     if (method === "POST" && path === "/review-requests") {
       if (!isRecord(body) || !isRecord(body.job) || !isRecord(body.student)) {
         return problem(422, "Unprocessable Content", "job and student are required.");
@@ -355,7 +391,8 @@ export async function startFakeGreenlight(options: FakeGreenlightOptions): Promi
       review.status = "cancelled";
       review.sequence += 1;
       review.updatedAt = nowIso();
-      return { status: 200, body: publicReview(review) };
+      // Contract: Greenlight always sends the `cancelled` webhook, also when Trilho cancelled
+      return { reply: { status: 200, body: publicReview(review) }, afterReply: () => sendAfterReply(review, "cancelled") };
     }
     return problem(405, "Method Not Allowed", "Method not allowed.");
   }
@@ -415,7 +452,7 @@ export async function startFakeGreenlight(options: FakeGreenlightOptions): Promi
     if (invalidJson) return send(response, problem(400, "Bad Request", "The body is not valid JSON."));
 
     const path = url.pathname.slice("/api/v1".length);
-    if (method !== "POST") return send(response, handleApi(method, path, body));
+    if (method !== "POST") return send(response, handleApi(method, path, body).reply);
 
     // Idempotency: same key + same request → original reply; same key + other request → 409
     const key = recorded.idempotencyKey;
@@ -428,9 +465,10 @@ export async function startFakeGreenlight(options: FakeGreenlightOptions): Promi
       }
       return send(response, seen.reply);
     }
-    const reply = handleApi(method, path, body);
+    const { reply, afterReply } = handleApi(method, path, body);
     idempotency.set(key, { fingerprint, reply });
     send(response, reply);
+    afterReply?.();
   }
 
   // ---------- Portal (manual testing) ----------
@@ -511,10 +549,14 @@ dt{font-weight:600;margin-top:.5rem}dd{margin:0}button{margin:.25rem;padding:.5r
     failNext: (...next) => failures.push(...next),
     onRequest: (next) => (hook = next),
     emit,
-    close: () =>
-      new Promise<void>((resolve) => {
+    sentAfterApi,
+    settled,
+    close: async () => {
+      await settled();
+      await new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());
-      }),
+      });
+    },
   };
 }

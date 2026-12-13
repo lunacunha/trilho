@@ -8,6 +8,7 @@ import {
   company,
   jobType,
   reminder,
+  reviewRequest,
   sector,
   statusChange,
   type ApplicationStatus,
@@ -18,6 +19,7 @@ import { daysBetween } from "../rules/dates.ts";
 import { daysSinceSent } from "../rules/days-since-sent.ts";
 import { NO_RESPONSE_STATUSES, noResponseDate } from "../rules/no-response.ts";
 import { REMINDER_STATUSES, reminderState, reminderThreshold } from "../rules/reminder.ts";
+import { summarizeReviews, type ReviewSummary, type ReviewSummaryInput } from "../rules/review-summary.ts";
 import type { ReminderReason } from "../rules/types.ts";
 import { companyStatistics } from "./companies.ts";
 import {
@@ -335,7 +337,8 @@ export async function markAsSent(
 }
 
 /** US03, US05: applies R5, then returns the student's columns with R10 and R4/R12 reminders,
- * recording `reminder_triggered` for reminders shown for the first time. */
+ * recording `reminder_triggered` for reminders shown for the first time. Drafts carry their
+ * review summary (US20-7/8). */
 export async function getPipeline(user: CurrentUser, today: string): Promise<Pipeline> {
   requireStudent(user);
   await applyNoResponseRule(user.id, today);
@@ -356,7 +359,10 @@ export async function getPipeline(user: CurrentUser, today: string): Promise<Pip
     // Drafts (no date sent) sort among themselves by creation, newest first
     .orderBy(desc(application.dateSent), desc(application.createdAt));
 
-  const reminders = await evaluateReminders(user.id, rows, today);
+  const [reminders, reviews] = await Promise.all([
+    evaluateReminders(user.id, rows, today),
+    draftReviewSummaries(rows.filter((r) => r.status === "draft").map((r) => r.id)),
+  ]);
 
   const columns: Pipeline["columns"] = { draft: [], sent: [], in_process: [], interview: [], offer: [], closed: [] };
   for (const row of rows) {
@@ -368,10 +374,36 @@ export async function getPipeline(user: CurrentUser, today: string): Promise<Pip
       daysSinceSent: row.dateSent === null ? null : daysSinceSent(row.dateSent, today),
       deadline: row.deadline,
       reminder: reminders.get(row.id) ?? null,
+      reviews: row.status === "draft" ? (reviews.get(row.id) ?? summarizeReviews([])) : null,
     };
     columns[COLUMN_OF[row.status]].push(card);
   }
   return { columns };
+}
+
+/** US20-7/8: the review summary of each draft, from one query for all of them (no N+1). */
+async function draftReviewSummaries(draftIds: string[]): Promise<Map<string, ReviewSummary>> {
+  const result = new Map<string, ReviewSummary>();
+  if (draftIds.length === 0) return result;
+  const rows = await db
+    .select({
+      applicationId: reviewRequest.applicationId,
+      documentType: reviewRequest.documentType,
+      status: reviewRequest.status,
+      currentStep: reviewRequest.currentStep,
+      totalSteps: reviewRequest.totalSteps,
+      createdAt: reviewRequest.createdAt,
+    })
+    .from(reviewRequest)
+    .where(inArray(reviewRequest.applicationId, draftIds));
+  const byApplication = new Map<string, ReviewSummaryInput[]>();
+  for (const { applicationId, ...review } of rows) {
+    const list = byApplication.get(applicationId) ?? [];
+    list.push(review);
+    byApplication.set(applicationId, list);
+  }
+  for (const [applicationId, list] of byApplication) result.set(applicationId, summarizeReviews(list));
+  return result;
 }
 
 type CardReminder = { daysQuiet: number; reason: ReminderReason };

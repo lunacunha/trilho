@@ -3,6 +3,8 @@
 // with the approved review and its approved version. Never a real Greenlight.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/v1/webhooks/greenlight/route";
+import { cancelReviewRequest } from "@/lib/greenlight/client";
+import { deleteApplication } from "@/lib/services/applications";
 import { requestReview } from "@/lib/services/reviews";
 import { startFakeGreenlight, type FakeGreenlight } from "../fakes/greenlight";
 import { createCompany, createUser, getReviewRequest, getWebhookEvents, insertDraft, resetDatabase } from "./helpers";
@@ -86,5 +88,61 @@ describe("US19 + US18 — request a review, then follow it by webhook", () => {
 
     expect(status).toBe(401);
     expect((await getReviewRequest(id)).status).toBe("awaiting_upload");
+  });
+});
+
+describe("Fake Greenlight — a cancel through the API is followed by the cancelled webhook (contract)", () => {
+  it("US18-2: Trilho cancels → the fake sends a signed cancelled event → 204, the review is cancelled at that sequence", async () => {
+    const student = await createUser();
+    const company = await createCompany("Fictional Lumen Energy");
+    const draft = await insertDraft({ user: student, company });
+    const { id } = await requestReview(student, draft.id, "cv");
+    const { greenlightId } = await getReviewRequest(id);
+    await fake.emit(greenlightId, "new_version"); // sequence 1
+
+    const cancelled = await cancelReviewRequest(greenlightId);
+    await fake.settled();
+
+    expect(cancelled.sequence).toBe(2);
+    expect(fake.sentAfterApi).toHaveLength(1);
+    expect(fake.sentAfterApi[0].event).toMatchObject({
+      type: "cancelled",
+      sequence: 2,
+      reviewRequestId: greenlightId,
+      externalApplicationId: draft.id,
+      data: { status: "cancelled" },
+    });
+    expect(fake.sentAfterApi[0].status).toBe(204);
+    expect(await getReviewRequest(id)).toMatchObject({ status: "cancelled", lastSequence: 2 });
+  });
+
+  it("US18-2: a repeat of the cancel with the same Idempotency-Key replays the reply and sends no second webhook", async () => {
+    const student = await createUser();
+    const company = await createCompany("Fictional Lumen Energy");
+    const draft = await insertDraft({ user: student, company });
+    const { id } = await requestReview(student, draft.id, "cover_letter");
+    const { greenlightId } = await getReviewRequest(id);
+
+    await cancelReviewRequest(greenlightId, { idempotencyKey: "fictional-cancel-key-1" });
+    await cancelReviewRequest(greenlightId, { idempotencyKey: "fictional-cancel-key-1" });
+    await fake.settled();
+
+    expect(fake.sentAfterApi.map((d) => d.event.type)).toEqual(["cancelled"]);
+  });
+
+  it("US19-8: deleting a draft cancels its review; whenever the cancelled webhook lands, nothing is left or recreated", async () => {
+    const student = await createUser();
+    const company = await createCompany("Fictional Lumen Energy");
+    const draft = await insertDraft({ user: student, company });
+    const { id } = await requestReview(student, draft.id, "cv");
+
+    await deleteApplication(student, draft.id);
+    await fake.settled();
+
+    // Sent after the cancel reply: before the delete commits → 204 (then cascaded away), after → 404
+    expect(fake.sentAfterApi.map((d) => d.event.type)).toEqual(["cancelled"]);
+    expect([204, 404]).toContain(fake.sentAfterApi[0].status);
+    expect(await getReviewRequest(id)).toBeUndefined();
+    expect(await getWebhookEvents()).toHaveLength(0);
   });
 });

@@ -62,3 +62,19 @@ export const STATUS_LABELS = {
   rejected: "Rejected",
   no_response: "No response",
 } as const satisfies Record<ManualStatus | "no_response" | "draft", string>;
+
+/** Greenlight review document types, as shown in the UI (US19, US20). */
+export const REVIEW_DOCUMENT_LABELS = {
+  cv: "CV",
+  cover_letter: "Cover letter",
+  portfolio: "Portfolio",
+} as const satisfies Record<"cv" | "cover_letter" | "portfolio", string>;
+
+/** Greenlight review statuses, as shown in the UI (US20). Lower case: they follow the document name. */
+export const REVIEW_STATUS_LABELS = {
+  awaiting_upload: "awaiting upload",
+  in_review: "in review",
+  changes_requested: "changes requested",
+  approved: "approved",
+  cancelled: "cancelled",
+} as const satisfies Record<"awaiting_upload" | "in_review" | "changes_requested" | "approved" | "cancelled", string>;

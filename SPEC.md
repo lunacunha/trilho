@@ -1,6 +1,6 @@
 # Trilho — Specification
 
-_Version 1.3 · 13 Dec 2026 (adds requesting a Greenlight review, US19, R15) · Source of truth for the MVP._
+_Version 1.4 · 13 Dec 2026 (adds the review screens, US20) · Source of truth for the MVP._
 
 Related documents: [`docs/product/mvp-scope.md`](docs/product/mvp-scope.md) (scope, hypotheses, metrics) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/decisions.md`](docs/decisions.md)
 
@@ -261,16 +261,31 @@ Added for the Greenlight integration (decision 055). Greenlight calls `POST /api
 ### US19 — Request a document review
 _As a student, I want to ask for a review of my CV, cover letter or portfolio before I send an application, so that I send a better document._
 
-Added for the Greenlight integration (decisions 050–054, 056–058). Trilho calls Greenlight's API (contract: `docs/integration/greenlight-api.yaml`); the review itself, its comments and the uploads happen in Greenlight's external portal. These criteria are service-level; the screens come in the next slice.
+Added for the Greenlight integration (decisions 050–054, 056–058). Trilho calls Greenlight's API (contract: `docs/integration/greenlight-api.yaml`); the review itself, its comments and the uploads happen in Greenlight's external portal. These criteria are service-level; the screens are US20.
 
 - **US19-1 Own drafts only.** Given a student and one of her **draft** applications (US17), when she requests a review of a document type (`cv`, `cover_letter` or `portfolio`), then Trilho creates the review in Greenlight. Another student's application, or one that does not exist → "Not found". An application that is not a draft (already sent) → rejected, nothing is sent to Greenlight. A `career_service` user → "Access denied".
 - **US19-2 One active review per document.** Given an active review (not `approved` or `cancelled`) for that application and document type, a new request → "A review of this document is already in progress", nothing is sent to Greenlight. The same applies if Greenlight answers `409`. The database enforces it too (one active review per application + document type). After the previous review is approved or cancelled, a new one is allowed.
 - **US19-3 What is stored.** After Greenlight creates the review, Trilho stores Greenlight's id, the document type and the returned state (status, current step and its name, total steps, latest and approved version), with last applied sequence = the returned `sequence`. If Trilho cannot store it, the review is cancelled in Greenlight (best effort, decision 057) and the student sees an error.
-- **US19-4 Privacy: only what the contract lists.** Trilho sends Greenlight only the application id, the document type, the job (company name, role, job type and, if set, the deadline) and the student (`externalUserId` = Trilho's internal user id; `displayName` = the student's account name). Never the email address, the student number, the status history or any other application. The screen where the student requests a review must tell her what is shared (next slice).
+- **US19-4 Privacy: only what the contract lists.** Trilho sends Greenlight only the application id, the document type, the job (company name, role, job type and, if set, the deadline) and the student (`externalUserId` = Trilho's internal user id; `displayName` = the student's account name). Never the email address, the student number, the status history or any other application. The screen where the student requests a review tells what is shared (US20-1).
 - **US19-5 Open in Greenlight.** The owner can get a temporary link to the review in Greenlight's portal (`url`, `expiresAt`, 15 minutes). A new link is created each time; Trilho never stores or logs it. Another student's review → "Not found". A cancelled review → rejected, no link.
 - **US19-6 Greenlight unavailable.** If Greenlight times out, fails (5xx), cannot be reached or answers something that does not match the contract, the student sees "The review service is unavailable. Try again in a few minutes." and nothing is stored. Trilho waits at most 5 s per attempt and retries once, only on a timeout, network error, `500` or `503` (decision 058).
 - **US19-7 Catch up with Greenlight.** The owner can ask Trilho to read the review's current state from Greenlight; it is applied with R15. If Greenlight is unavailable, the stored state stays as it is and no error is shown. A terminal review is not read again.
 - **US19-8 Delete cancels reviews.** Deleting an application (US04-5) or an account (US08-3) first cancels its active reviews in Greenlight, then deletes in Trilho. If Greenlight is unavailable, Trilho still deletes and logs the Greenlight id of each review it could not cancel (decision 056).
+
+### US20 — See and act on document reviews
+_As a student, I want to request a review, follow it and open it in Greenlight from Trilho, so that I know when my application is ready to send._
+
+Added for the Greenlight integration (decision 059). The screens for US19: the "Document review" section of the application detail page (S3) and the review line on the draft cards of the pipeline (S1). Trilho shows the review state it has stored (US18, US19-3); it calls Greenlight only when the student presses a button.
+
+- **US20-1 Request a review.** The detail page of a draft has a "Document review" section with a "Document" choice (CV, Cover letter, Portfolio) and a "Request review" button. Before the button, a notice says what is shared with Greenlight: the company, role, job type, deadline (if set) and the account name; never the email or student number (US19-4). On success, "Review requested." is shown and the review appears in the list (US19-1, US19-3).
+- **US20-2 Request errors.** An active review of the same document → "A review of this document is already in progress." (US19-2). Greenlight unavailable → "The review service is unavailable. Try again in a few minutes." (US19-6). No document chosen → "Choose a CV, cover letter or portfolio." An application already sent → "Reviews can only be requested before the application is sent." In every case the application itself does not change. Another student's application → "Not found".
+- **US20-3 Review list.** Each review of the application, newest first, shows its document type and status ("awaiting upload", "in review", "changes requested", "approved", "cancelled"); while in review, "Step N of M · <step name>"; the latest version, if any; and when approved, the approved version. The list is read from Trilho: opening the page never calls Greenlight.
+- **US20-4 View comments in Greenlight.** Each review that is not cancelled has "View comments in Greenlight". Pressing it asks Greenlight for a new access link (US19-5) and sends the browser to it. The link is never part of the page, stored or logged. Errors: a cancelled review → "This review was cancelled."; Greenlight unavailable → the US19-6 message.
+- **US20-5 Refresh status.** On a draft, each active review (not approved or cancelled) has "Refresh status". Pressing it reads the review from Greenlight and applies it with R15 (US19-7), then shows "Status updated" if the stored state changed, or "No changes" if it did not (also when Greenlight is unavailable: no error is shown). It runs only when pressed, never on page load.
+- **US20-6 Sent applications.** A sent application shows its reviews read-only: no "Request review" and no "Refresh status"; "View comments in Greenlight" stays for reviews that are not cancelled. A sent application without reviews has no "Document review" section.
+- **US20-7 Review line on the card.** A draft card in the pipeline shows one line per document type, for that type's most recent review that is not cancelled, in the order CV, Cover letter, Portfolio: e.g. "CV · in review (2/3)", "CV · changes requested", "Cover letter · approved", "Portfolio · awaiting upload". Cancelled reviews are not shown. Sent applications show no review line. The pipeline reads all the drafts' reviews at once (no query per card).
+- **US20-8 Ready to send.** A draft card shows "Ready to send" when at least one of its reviews is approved and none is active (awaiting upload, in review or changes requested).
+_Example:_ CV approved, cover letter cancelled → "Ready to send". CV approved, cover letter in review → not ready. Only cancelled reviews → not ready, no line.
 
 ## 8. Screens and routes
 
@@ -278,9 +293,9 @@ Added for the Greenlight integration (decisions 050–054, 056–058). Trilho ca
 |---|---|---|
 | Register / Log in / Verify email | `/register`, `/login`, `/verify-email` | US01 |
 | Consent | `/onboarding/consent` | US01 |
-| S1 Pipeline | `/pipeline` | US03, US05, US17 |
+| S1 Pipeline | `/pipeline` | US03, US05, US17, US20 |
 | S2 New application | `/applications/new` | US02, US17 |
-| S3 Application detail | `/applications/[id]` | US04, US17, US19 (next slice) |
+| S3 Application detail | `/applications/[id]` | US04, US17, US19, US20 |
 | S4 Company page | `/companies/[id]` | US06 |
 | Privacy settings | `/settings/privacy` | US08 |
 | S5 Career Service dashboard | `/admin/overview` | US07 |

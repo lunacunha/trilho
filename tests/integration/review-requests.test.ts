@@ -13,7 +13,7 @@ import {
   ServiceUnavailableError,
   ValidationError,
 } from "@/lib/services/errors";
-import { getReviewAccessLink, reconcileReview, requestReview } from "@/lib/services/reviews";
+import { DISPLAY_NAME_MAX, getReviewAccessLink, listReviews, reconcileReview, requestReview } from "@/lib/services/reviews";
 import { closedPortUrl, startFakeGreenlight, type FakeGreenlight } from "../fakes/greenlight";
 import {
   createCompany,
@@ -203,6 +203,77 @@ describe("US19-4 — Privacy: only what the contract lists", () => {
     const noDeadline = await insertDraft({ user: ana, company });
     await requestReview(ana, noDeadline.id, "cv");
     expect((createRequests()[0].body as { job: object }).job).not.toHaveProperty("deadline");
+  });
+
+  it("US19-4: an account name over 200 characters is cut to 200 (contract maxLength); 200 is sent whole", async () => {
+    const longName = `Student ${"Fictional ".repeat(30)}`.trim(); // 307 characters
+    const long = await createUser({ name: longName });
+    const exact = await createUser({ name: "é".repeat(DISPLAY_NAME_MAX) });
+    await requestReview(long, (await insertDraft({ user: long, company })).id, "cv");
+    await requestReview(exact, (await insertDraft({ user: exact, company })).id, "cv");
+
+    const names = createRequests().map((r) => (r.body as { student: { displayName: string } }).student.displayName);
+    expect(names[0]).toBe(longName.slice(0, 200));
+    expect(names[0]).toHaveLength(200);
+    expect(names[1]).toBe("é".repeat(200));
+  });
+
+  it("US19-4: the cut counts characters, so an emoji at the limit is never split", async () => {
+    const name = `${"a".repeat(199)}😀😀`; // 201 characters, 203 UTF-16 units
+    const student = await createUser({ name });
+    await requestReview(student, (await insertDraft({ user: student, company })).id, "cv");
+    const sent = (createRequests()[0].body as { student: { displayName: string } }).student.displayName;
+    expect(sent).toBe(`${"a".repeat(199)}😀`);
+    expect(Array.from(sent)).toHaveLength(200);
+  });
+});
+
+describe("US20-3 — The reviews of an application", () => {
+  it("US20-3: the owner gets the stored reviews, newest first, without Greenlight's id; Greenlight is not called", async () => {
+    const older = await insertReviewRequest(draftId, { status: "approved", approvedVersion: 1, createdAt: new Date("2026-12-01T10:00:00Z") });
+    const newer = await insertReviewRequest(draftId, {
+      documentType: "cover_letter",
+      currentStep: 2,
+      currentStepName: "Career Service review",
+      createdAt: new Date("2026-12-05T10:00:00Z"),
+    });
+
+    const reviews = await listReviews(ana, draftId);
+    expect(reviews.map((r) => r.id)).toEqual([newer.id, older.id]);
+    expect(reviews[0]).toEqual({
+      id: newer.id,
+      documentType: "cover_letter",
+      status: "in_review",
+      currentStep: 2,
+      totalSteps: 3,
+      currentStepName: "Career Service review",
+      latestVersion: 1,
+      approvedVersion: null,
+    });
+    expect(JSON.stringify(reviews)).not.toContain(older.greenlightId);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it("US20-3: an application without reviews → empty list", async () => {
+    expect(await listReviews(ana, draftId)).toEqual([]);
+  });
+
+  it("US20-3: another student's application, a missing or a malformed id → Not found", async () => {
+    await insertReviewRequest(draftId);
+    await expect(listReviews(bruno, draftId)).rejects.toThrow(NotFoundError);
+    await expect(listReviews(ana, "00000000-0000-4000-8000-000000000000")).rejects.toThrow(NotFoundError);
+    await expect(listReviews(ana, "not-a-uuid")).rejects.toThrow(NotFoundError);
+  });
+
+  it("US20-3: a career_service user → Access denied", async () => {
+    const staff = await createUser({ role: "career_service" });
+    await expect(listReviews(staff, draftId)).rejects.toThrow(AccessDeniedError);
+  });
+
+  it("US20-6: a sent application still lists its reviews", async () => {
+    const sent = await insertApplication({ user: ana, company, dateSent: daysAgo(3) });
+    await insertReviewRequest(sent.id, { status: "approved", approvedVersion: 1 });
+    expect((await listReviews(ana, sent.id)).map((r) => r.status)).toEqual(["approved"]);
   });
 });
 

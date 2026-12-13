@@ -3,7 +3,8 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { buttonClass } from "@/components/form-field";
-import { PIPELINE_COLUMNS, type PipelineColumn } from "@/lib/fixed-lists";
+import { PIPELINE_COLUMNS, REVIEW_DOCUMENT_LABELS, REVIEW_STATUS_LABELS, type PipelineColumn } from "@/lib/fixed-lists";
+import type { ReviewSummaryLine } from "@/lib/rules/review-summary";
 import { formatDisplayDate, lisbonToday } from "@/lib/rules/dates";
 import { getPipeline } from "@/lib/services/applications";
 import type { PipelineCard } from "@/lib/services/types";
@@ -22,7 +23,7 @@ const COLUMN_LABELS: Record<PipelineColumn, string> = {
   closed: "Closed",
 };
 
-// S1 · US03, US05, US17
+// S1 · US03, US05, US17, US20
 export default function PipelinePage() {
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-10">
@@ -81,6 +82,12 @@ async function PipelineContent() {
   );
 }
 
+/** US20-7: e.g. "CV · in review (2/3)", "Cover letter · changes requested". */
+function reviewLine(line: ReviewSummaryLine): string {
+  const step = line.status === "in_review" && line.currentStep !== null ? ` (${line.currentStep}/${line.totalSteps})` : "";
+  return `${REVIEW_DOCUMENT_LABELS[line.documentType]} · ${REVIEW_STATUS_LABELS[line.status]}${step}`;
+}
+
 function ApplicationCard({ card }: { card: PipelineCard }) {
   // A div, not a link: the reminder buttons cannot sit inside a link.
   // On the rose reminder card, secondary lines use the main text colour (muted grey fails AA there).
@@ -107,6 +114,12 @@ function ApplicationCard({ card }: { card: PipelineCard }) {
         {card.status === "draft" && card.deadline && (
           <p className={`mt-1 text-sm ${muted}`}>Deadline {formatDisplayDate(card.deadline)}</p>
         )}
+        {card.reviews?.lines.map((line) => (
+          <p key={line.documentType} className={`mt-1 text-sm ${muted}`}>
+            {reviewLine(line)}
+          </p>
+        ))}
+        {card.reviews?.readyToSend && <p className="mt-1 text-sm font-medium text-success">Ready to send</p>}
         {card.status === "rejected" && <p className="mt-1 text-sm font-medium text-danger">Rejected</p>}
         {card.status === "no_response" && <p className={`mt-1 text-sm font-medium ${muted}`}>No response</p>}
       </Link>

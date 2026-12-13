@@ -1,6 +1,7 @@
 // Types shared by the services and their callers (Server Actions, pages).
 import type { ApplicationStatus, UserRole } from "../../db/schema.ts";
 import type { PipelineColumn } from "../fixed-lists.ts";
+import type { ReviewSummary } from "../rules/review-summary.ts";
 import type { ReminderReason } from "../rules/types.ts";
 
 /** The logged-in user, read from the session by the entry layer. */
@@ -40,6 +41,8 @@ export type PipelineCard = {
   /** Optional job deadline (US17-5). */
   deadline: string | null;
   reminder: { daysQuiet: number; reason: ReminderReason } | null;
+  /** US20-7/8: drafts only (NULL for a sent application). */
+  reviews: ReviewSummary | null;
 };
 
 export type Pipeline = { columns: Record<PipelineColumn, PipelineCard[]> };

@@ -10,7 +10,9 @@ import {
   getReminders,
   getStatusChanges,
   insertApplication,
+  insertDraft,
   insertReminder,
+  insertReviewRequest,
   insertRepliedApplications,
   resetDatabase,
   TODAY,
@@ -218,5 +220,97 @@ describe("US03 / US04-6/7 / US05 — Pipeline", () => {
     const { columns } = await getPipeline(ana, TODAY);
     expect(columns.sent.find((c) => c.id === id)?.reminder).toEqual({ daysQuiet: 20, reason: "fallback_14_days" });
     expect(await getEvents("reminder_triggered")).toHaveLength(0);
+  });
+});
+
+describe("US20-7/8 — Review summary on draft cards", () => {
+  let ana: TestUser;
+  let company: { id: string; name: string };
+
+  beforeEach(async () => {
+    await resetDatabase();
+    ana = await createUser();
+    company = await createCompany("Fictional Douro Software");
+  });
+
+  const card = async (id: string) => {
+    const { columns } = await getPipeline(ana, TODAY);
+    return Object.values(columns).flat().find((c) => c.id === id);
+  };
+  const at = (day: number) => new Date(Date.UTC(2026, 10, day, 12));
+
+  it("US20-7: a draft without reviews → empty summary, not ready to send", async () => {
+    const draft = await insertDraft({ user: ana, company });
+    expect((await card(draft.id))?.reviews).toEqual({ lines: [], readyToSend: false });
+  });
+
+  it("US20-7: CV in review at step 2 of 3 → one line with the step, not ready", async () => {
+    const draft = await insertDraft({ user: ana, company });
+    await insertReviewRequest(draft.id, { currentStep: 2 });
+    expect((await card(draft.id))?.reviews).toEqual({
+      lines: [{ documentType: "cv", status: "in_review", currentStep: 2, totalSteps: 3 }],
+      readyToSend: false,
+    });
+  });
+
+  it("US20-8: an approved CV and no active review → Ready to send", async () => {
+    const draft = await insertDraft({ user: ana, company });
+    await insertReviewRequest(draft.id, { status: "approved", currentStep: 3, approvedVersion: 2, latestVersion: 2 });
+    expect((await card(draft.id))?.reviews).toEqual({
+      lines: [{ documentType: "cv", status: "approved", currentStep: 3, totalSteps: 3 }],
+      readyToSend: true,
+    });
+  });
+
+  it("US20-8: an approved CV and an active cover letter → not ready", async () => {
+    const draft = await insertDraft({ user: ana, company });
+    await insertReviewRequest(draft.id, { status: "approved", approvedVersion: 1 });
+    await insertReviewRequest(draft.id, { documentType: "cover_letter", status: "changes_requested" });
+    const summary = (await card(draft.id))?.reviews;
+    expect(summary?.lines.map((l) => [l.documentType, l.status])).toEqual([
+      ["cv", "approved"],
+      ["cover_letter", "changes_requested"],
+    ]);
+    expect(summary?.readyToSend).toBe(false);
+  });
+
+  it("US20-8: only cancelled reviews → no lines, not ready", async () => {
+    const draft = await insertDraft({ user: ana, company });
+    await insertReviewRequest(draft.id, { status: "cancelled", createdAt: at(1) });
+    await insertReviewRequest(draft.id, { status: "cancelled", createdAt: at(2) });
+    expect((await card(draft.id))?.reviews).toEqual({ lines: [], readyToSend: false });
+  });
+
+  it("US20-7: a CV approved, then a newer CV review cancelled → the approved one shows, ready", async () => {
+    const draft = await insertDraft({ user: ana, company });
+    await insertReviewRequest(draft.id, { status: "approved", approvedVersion: 1, createdAt: at(1) });
+    await insertReviewRequest(draft.id, { status: "cancelled", createdAt: at(2) });
+    const summary = (await card(draft.id))?.reviews;
+    expect(summary?.lines.map((l) => l.status)).toEqual(["approved"]);
+    expect(summary?.readyToSend).toBe(true);
+  });
+
+  it("US20-7: each draft gets its own summary; another student's reviews never show", async () => {
+    const other = await createUser();
+    const first = await insertDraft({ user: ana, company });
+    const second = await insertDraft({ user: ana, company });
+    const foreign = await insertDraft({ user: other, company });
+    await insertReviewRequest(first.id, { status: "approved", approvedVersion: 1 });
+    await insertReviewRequest(second.id, { documentType: "portfolio", status: "awaiting_upload", currentStep: null, latestVersion: null });
+    await insertReviewRequest(foreign.id);
+
+    const { columns } = await getPipeline(ana, TODAY);
+    const byId = new Map(columns.draft.map((c) => [c.id, c.reviews]));
+    expect(byId.get(first.id)?.readyToSend).toBe(true);
+    expect(byId.get(second.id)?.lines).toEqual([
+      { documentType: "portfolio", status: "awaiting_upload", currentStep: null, totalSteps: 3 },
+    ]);
+    expect(byId.has(foreign.id)).toBe(false);
+  });
+
+  it("US20-7: a sent application has no review summary (null), even with reviews", async () => {
+    const sent = await insertApplication({ user: ana, company, dateSent: daysAgo(2) });
+    await insertReviewRequest(sent.id, { status: "approved", approvedVersion: 1 });
+    expect((await card(sent.id))?.reviews).toBeNull();
   });
 });

@@ -4,7 +4,9 @@
 // Trilho's dev server talks to it when .env.local has GREENLIGHT_API_URL=http://localhost:4010
 // and the same GREENLIGHT_API_KEY. Each access link opens a small page whose buttons
 // ("Upload new version", "Request changes", "Approve step", "Cancel") send the matching
-// webhook, signed with GREENLIGHT_WEBHOOK_SECRET (R13), to the dev server.
+// webhook, signed with GREENLIGHT_WEBHOOK_SECRET (R13), to the dev server. When Trilho
+// cancels a review through the API (e.g. deleting a draft), the fake also sends the signed
+// `cancelled` webhook, as Greenlight does.
 //
 // Variables (from .env.local through db/env.ts, or the shell):
 //   GREENLIGHT_API_KEY         the Bearer key the fake accepts (required)

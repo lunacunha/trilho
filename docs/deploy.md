@@ -75,6 +75,9 @@ Vercel → project → Settings → Environment Variables. Enter the values by h
 | `BETTER_AUTH_URL` | ✅ | ❌ | ❌ | `https://<your-production-domain>`: https, **no trailing slash** |
 | `SMTP_USER` | ✅ | ❌ | ❌ | Gmail address that sends the emails |
 | `SMTP_PASSWORD` | ✅ | ❌ | ❌ | Gmail **app password** for that address |
+| `GREENLIGHT_API_URL` | ✅ | ❌ | ❌ | Config: Greenlight's origin (no `/api/v1`; the client adds it) |
+| `GREENLIGHT_API_KEY` | ✅ | ❌ | ❌ | Secret: Bearer API key Trilho sends to Greenlight |
+| `GREENLIGHT_WEBHOOK_SECRET` | ✅ | ❌ | ❌ | Secret: shared secret that verifies Greenlight's webhook signatures (R13) |
 
 **Not in Vercel:** `DATABASE_URL_UNPOOLED` (migrations run from your machine), `SEED_PASSWORD` (seed only), `ENV_FILE` (scripts only). If the Neon–Vercel integration adds extra variables (e.g. `DATABASE_URL_UNPOOLED`, `PG*`), check that they are scoped to Production only, or remove them.
 

@@ -223,6 +223,14 @@ function problem(status: number, title: string, detail: string): Reply {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const nonEmpty = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+/** A real calendar date `YYYY-MM-DD` (RFC 3339 full-date): 2027-02-30 is not one. */
+function isCalendarDate(value: unknown): boolean {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day); // unlike Date.UTC, keeps years 0–99 as written
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
 
 function readBody(request: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -338,6 +346,19 @@ export async function startFakeGreenlight(options: FakeGreenlightOptions): Promi
       }
       if (!nonEmpty(student.externalUserId) || !nonEmpty(student.displayName)) {
         return problem(422, "Unprocessable Content", "student.externalUserId and student.displayName are required.");
+      }
+      // Contract maxLength (counted in code points, as JSON Schema does) and `format: date`
+      const tooLong = Object.entries({
+        externalApplicationId: [externalApplicationId, 100],
+        "job.company": [job.company, 200],
+        "job.role": [job.role, 200],
+        "job.jobType": [job.jobType, 100],
+        "student.externalUserId": [student.externalUserId, 100],
+        "student.displayName": [student.displayName, 200],
+      } as const).find(([, [value, max]]) => Array.from(String(value)).length > max);
+      if (tooLong) return problem(422, "Unprocessable Content", `${tooLong[0]} is too long.`);
+      if (job.deadline !== undefined && !isCalendarDate(job.deadline)) {
+        return problem(422, "Unprocessable Content", "job.deadline must be a date (YYYY-MM-DD).");
       }
       const active = [...reviews.values()].some(
         (r) => r.externalApplicationId === externalApplicationId && r.documentType === documentType && !TERMINAL.includes(r.status),

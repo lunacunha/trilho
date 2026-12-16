@@ -1,18 +1,18 @@
 # Integration test results — Trilho × Greenlight
 
-_15 Dec 2026 · Assignment 3 · Basis for the testing section of the course report._
+_15 Dec 2026, updated 16 Dec 2026 · Assignment 3 · Basis for the testing section of the course report._
 
 Related: [`SPEC.md`](../../SPEC.md) (US17–US20, R13–R15) · [`docs/integration/README.md`](../integration/README.md) · [`greenlight-api.yaml`](../integration/greenlight-api.yaml) (v1.0.0) · [`contract-notes.md`](../integration/contract-notes.md) · decisions 049–059 in [`docs/decisions.md`](../decisions.md).
 
 ## 1. Summary
 
-We tested the integration at three levels. Automated tests ran against a local fake Greenlight: unit, integration and contract-shape tests. A manual end-to-end run used both apps on localhost. A second manual run used both production deployments. All automated tests pass: Trilho has 628 tests in 49 files and Greenlight has 178. Both end-to-end runs passed the full review flow (request → changes requested → new version → approved → "Ready to send") and the cancel flow. One known limitation remains, and it is not caused by the integration: Greenlight's audit trail leaves the "Actor" column empty.
+We tested the integration at three levels. Automated tests ran against a local fake Greenlight: unit, integration and contract tests. The contract tests check the fake and Trilho's client against the pinned `greenlight-api.yaml`. A manual end-to-end run used both apps on localhost. A second manual run used both production deployments. All automated tests pass: Trilho has 645 tests in 50 files and Greenlight has 178. Both end-to-end runs passed the full review flow (request → changes requested → new version → approved → "Ready to send") and the cancel flow. One known limitation remains, and it is not caused by the integration: Greenlight's audit trail leaves the "Actor" column empty.
 
 ## 2. Test levels
 
 | Level | Where | Greenlight used | Result |
 |---|---|---|---|
-| Automated: unit + integration (Vitest) | Trilho repo, Neon `test` branch | Local fake (`tests/fakes/greenlight.ts`) | 628 passing, 49 files |
+| Automated: unit + integration (Vitest) | Trilho repo, Neon `test` branch | Local fake (`tests/fakes/greenlight.ts`) | 645 passing, 50 files |
 | Automated: Greenlight's own suite | Greenlight repo | — | 178 passing (lint: 8 pre-existing errors, none from the integration) |
 | Local end-to-end (manual) | Greenlight `localhost:3000`, Trilho `localhost:3001`, 15 Dec 2026 12:00 | Real Greenlight, local | Passed |
 | Production end-to-end (manual) | `trilho-mocha.vercel.app` + `<GREENLIGHT_PROD_URL>`, 15 Dec 2026 22:27 | Real Greenlight, production | Passed |
@@ -35,9 +35,16 @@ Tests never call the real Greenlight. The **fake Greenlight** (`tests/fakes/gree
 | `tests/integration/greenlight-e2e.test.ts` | Integration, fake + real route handler | **Automated end to end.** `requestReview` → the fake emits `new_version`, `step_changed`, `changes_requested`, `new_version`, `step_changed`, `approved`. Every webhook → `204`; the review ends `approved`, approved version 2, last sequence 6, all six events applied. A webhook signed with another secret → `401`, no change. Cancel through the API → signed `cancelled` webhook → review cancelled; repeating the cancel with the same key sends no second webhook. Deleting a draft cancels its review, and nothing is left or recreated whenever the `cancelled` webhook lands. |
 | `tests/unit/review-actions.test.ts` | Unit (Server Actions + rendered list) | **Screens (US20-1 to US20-6).** Each service result maps to the student's message. "View comments in Greenlight" redirects to a link made at click time; the URL is never returned, rendered (`href`) or logged. "Refresh status" shows "Status updated" or "No changes". Review list texts ("CV · approved", "Approved version 2", "Step 2 of 3 · …"). Sent applications are read-only. |
 | `tests/unit/review-summary.test.ts` | Unit (pure rule) | **Pipeline card (US20-7, US20-8).** One line per document type, the most recent non-cancelled review, in a fixed order. "Ready to send" only when a review is approved and none is active. |
+| `tests/unit/contract-greenlight-yaml.test.ts` | Contract (fake + client against the YAML) | **Contract test, 17 `CONTRACT` tests.** Every schema is read from `greenlight-api.yaml` (`$ref` resolved inside the file) and checked with JSON Schema validation; nothing is copied by hand. **Responses:** every status declared for each of the four operations is produced by the fake and checked for status, media type (`application/json` or `application/problem+json`), body schema, `problem.status` = HTTP status and declared headers (`Retry-After` an integer); `GET` is checked in all five review statuses; an `Idempotency-Key` repeat returns the original status and body. **Request schema:** bodies at the maximum lengths (counted in code points) are accepted; every body the YAML rejects (too long, bad or impossible `deadline`, unknown `documentType`, missing fields) gets `422`. **Webhooks:** every event type is a valid `WebhookEvent`, sent to the stated path, with a timestamp within 300 s and a signature recomputed independently; sequences increase; a cancel through the API is followed by a signed `cancelled` event. **Client:** the create bodies, `Idempotency-Key`, Bearer auth and paths sent by `lib/greenlight/client.ts` match the contract. A last test fails if any declared status or event type was not checked. The fake's off-contract switches (`malformed`, `slow`) and the portal pages are left out on purpose. |
 | `tests/integration/draft.test.ts`, `tests/unit/validation.test.ts` (draft blocks) | Integration + unit | **Drafts (US17)**, the precondition for a review: create, Draft column, Mark as sent, deadline, and drafts excluded from every statistic. |
 
-**Contract level.** The pinned copy of `greenlight-api.yaml` (v1.0.0) is the shared contract. Greenlight's repo holds the official version. Trilho checks the contract in three ways: Zod validation of every Greenlight response in the client; the webhook schema tests built from the contract's example; and a fake that implements the contract's endpoints and lifecycle. There is no separate automated test that runs the YAML against the real Greenlight. The two manual end-to-end runs in §3 and §4 are the check against the real implementation.
+**Contract level.** The pinned copy of `greenlight-api.yaml` (v1.0.0) is the shared contract. Greenlight's repo holds the official version. Trilho checks the contract in four ways: Zod validation of every Greenlight response in the client; the webhook schema tests built from the contract's example; a fake that implements the contract's endpoints and lifecycle; and the contract test (`tests/unit/contract-greenlight-yaml.test.ts`), which checks the fake and the client's requests against the YAML itself.
+
+Writing the contract test found one gap in the fake: it accepted create bodies the YAML rejects. It did not enforce the `maxLength` limits or `format: date` on `job.deadline` (e.g. `2027-02-30`). The fake now answers `422` for these, counting length in code points as JSON Schema does.
+
+**Mutation check.** To confirm that the contract test catches drift, the fake was changed by hand twice and the suite run each time; both changes were then undone. Sending `occurredAt: "yesterday"` in webhooks failed 3 tests. Sending errors as `application/json` instead of `application/problem+json` failed 8 tests.
+
+The contract test checks the fake and the client, not the real Greenlight. The two manual end-to-end runs in §3 and §4 are the check against the real implementation.
 
 ### 2.2 Manual end-to-end tests
 
@@ -80,16 +87,19 @@ Step 8 confirms the behaviour that `contract-notes.md` open question 3 proposed:
 | **US20** See and act on reviews | `tests/unit/review-actions.test.ts` (US20-1 to US20-6); `tests/unit/review-summary.test.ts` (US20-7, US20-8); `tests/integration/review-requests.test.ts` (US20-3, US20-6) | §3 steps 1, 2, 6, 11 |
 | **R13** Webhook signature | `tests/unit/r13-webhook-signature.test.ts`; `tests/integration/greenlight-webhook-route.test.ts` (US18-1); `tests/integration/greenlight-e2e.test.ts` (wrong secret → `401`) | Every webhook in §3 and §4 accepted with the real shared secret |
 | **R14** Webhook event application | `tests/unit/r14-webhook-event.test.ts`; `tests/integration/reviews.test.ts`; `tests/integration/greenlight-webhook-route.test.ts` (US18-3 to US18-6) | §3: six state changes applied in order |
-| **R15** Reconciliation | `tests/unit/r15-review-reconcile.test.ts`; `tests/integration/review-requests.test.ts` (US19-7); `tests/unit/review-actions.test.ts` (US20-5) | Not part of the E2E runs (webhooks kept Trilho in sync) |
+| **R15** Reconciliation | `tests/unit/r15-review-reconcile.test.ts`; `tests/integration/review-requests.test.ts` (US19-7); `tests/unit/review-actions.test.ts` (US20-5) | Checked by hand in production, 15 Dec 2026: "Refresh status" showed "No changes" (webhooks had already kept Trilho in sync) |
+| **Contract** `greenlight-api.yaml` | `tests/unit/contract-greenlight-yaml.test.ts` (fake and client against the YAML) | §3 and §4 against the real Greenlight |
 
 ## 6. Known limitations
 
 - **Greenlight audit trail: "Actor" column empty.** This was already the case before the integration and is not caused by it. The entries themselves ("Review requested (Trilho)", "Cancelled by Trilho") are correct.
 - **Greenlight lint:** 8 errors that existed before the integration. None were introduced by it.
-- **Tests never call the real Greenlight.** The automated suite checks Trilho against a fake built from the contract. Agreement with the real Greenlight was checked only by the two manual end-to-end runs. A change on either side needs both the contract and the fake updated.
-- **R15 reconciliation ("Refresh status") was not part of the E2E runs.** It is covered by automated tests only.
 - **Webhook before the review is stored** (`contract-notes.md` open question 7): Trilho answers `404` and Greenlight does not retry `4xx`. Trilho reduces the risk by cancelling a review it could not store (decision 057).
 - **Delete while Greenlight is down:** Trilho still deletes and only logs the Greenlight id of each review it could not cancel (decision 056). Such reviews must be cancelled by hand.
+- **Contract mismatches found by the contract test**, to settle with Greenlight:
+  - **Repeated access-link request.** The YAML says a repeat with the same `Idempotency-Key` returns the original body. `contract-notes.md` (Greenlight D14) says it returns a new token with the original `expiresAt`. The fake follows the YAML.
+  - **Access-link URL.** The fake returns `/portal/r/{id}?token=…`; the real Greenlight returns `/trilho/open?token=…`. The YAML only requires a URI, so both are valid.
+  - **Whitespace-only text.** The fake answers `422` for a field that is only whitespace, but the YAML's `minLength: 1` accepts it.
 - **Screenshots** for §3 and §4 are still to be added.
 
 ## 7. Test data (fictional only)

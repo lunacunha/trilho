@@ -69,7 +69,7 @@ The database and test scripts are added in Phases 3–4. If a script you need do
 
 ## Dependencies
 
-**Do not add dependencies without asking.** Approved: `next`, `react`, `tailwindcss`, `drizzle-orm`, `drizzle-kit`, `@neondatabase/serverless`, `better-auth`, `zod`, `nodemailer`, `chart.js`, `vitest`, and their type packages.
+**Do not add dependencies without asking.** Approved: `next`, `react`, `tailwindcss`, `drizzle-orm`, `drizzle-kit`, `@neondatabase/serverless`, `better-auth`, `zod`, `nodemailer`, `chart.js`, `vitest`, and their type packages. Also approved (16 Dec 2026) as devDependencies used only by `tests/unit/contract-greenlight-yaml.test.ts`: `ajv`, `ajv-formats`, `yaml`.
 
 ## Security
 
@@ -87,7 +87,7 @@ Assignment 3 integrates Trilho with Greenlight, a separate product (an approval 
 - API keys and webhook secrets live only in environment variables (`GREENLIGHT_API_URL`, `GREENLIGHT_API_KEY`, `GREENLIGHT_WEBHOOK_SECRET`). They never go in code, tests or commits.
 - Tests never call the real Greenlight; they use a local fake.
 - Never use real-looking names or emails in tests, seeds or demo data.
-- The existing suite (384 tests, 36 files as of 2026-12-13) must keep passing.
+- The existing suite (645 tests, 50 files as of 2026-12-16) must keep passing.
 
 ## Conventions
 

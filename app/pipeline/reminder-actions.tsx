@@ -11,18 +11,18 @@ type Props = {
 };
 
 const buttonClass =
-  "rounded-full border border-border bg-surface-raised px-3 py-1 text-sm font-medium text-fg hover:bg-secondary focus:outline-2 focus:outline-offset-2 focus:outline-focus disabled:opacity-60";
+  "inline-flex min-h-11 items-center justify-center rounded-full border border-border bg-surface-raised px-3 text-sm font-medium whitespace-nowrap text-fg hover:bg-secondary focus:outline-2 focus:outline-offset-2 focus:outline-focus disabled:opacity-60";
 
 /** US05-1/5/6: "N days · Follow up?" with "Follow-up done" and "Dismiss". */
 export function ReminderActions({ daysQuiet, context, action }: Props) {
   const [state, formAction, pending] = useActionState(action, {});
 
   return (
-    <form action={formAction} className="mt-2 border-t border-border-subtle pt-2">
-      <p className="text-sm font-medium text-reminder-fg">
+    <form action={formAction} className="mt-3 border-t border-reminder-fg/20 pt-3">
+      <p className="text-sm font-semibold text-reminder-fg">
         {daysQuiet} {daysQuiet === 1 ? "day" : "days"} · Follow up?
       </p>
-      <div className="mt-1 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2">
         <button
           type="submit"
           name="outcome"

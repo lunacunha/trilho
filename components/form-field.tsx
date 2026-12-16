@@ -126,7 +126,7 @@ export function SelectField({ id, label, options, placeholder, defaultValue, err
 }
 
 const buttonBase =
-  "inline-block rounded-full px-5 py-2 text-center font-medium focus:outline-2 focus:outline-offset-2 disabled:opacity-60";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 py-2 text-center font-medium focus:outline-2 focus:outline-offset-2 disabled:opacity-60";
 
 /** Primary action: sage green (mockup), darkened for AA — see docs/ux-review.md "Visual design". */
 export const buttonClass = `${buttonBase} bg-primary text-on-primary hover:bg-primary-hover focus:outline-focus`;
@@ -136,5 +136,8 @@ export const secondaryButtonClass = `${buttonBase} border border-border bg-secon
 
 /** Destructive action. */
 export const dangerButtonClass = `${buttonBase} bg-danger text-on-danger hover:bg-danger-hover focus:outline-danger`;
+
+/** Destructive action that should not draw the eye (e.g. "Delete application" before confirming). */
+export const dangerOutlineButtonClass = `${buttonBase} border border-danger text-danger hover:bg-danger-bg focus:outline-danger`;
 
 export const linkClass = "text-primary underline hover:text-primary-hover";

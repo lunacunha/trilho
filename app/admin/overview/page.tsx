@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { ChannelChart } from "@/components/channel-chart";
+import { ClockIcon, InfoIcon, UsersIcon } from "@/components/icons";
+import { cardClass, cardTitleClass } from "@/components/ui";
 import { lisbonToday } from "@/lib/rules/dates";
 import { getDashboard } from "@/lib/services/dashboard";
 import { AccessDeniedError } from "@/lib/services/errors";
@@ -14,10 +16,13 @@ export const metadata: Metadata = { title: "Dashboard · Trilho" };
 // S5 · US07. Aggregated, anonymous data only: no names, emails or per-student rows (US07-4).
 export default function AdminOverviewPage() {
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 py-10">
-      <h1 className="mb-2 text-2xl font-semibold">Career Service dashboard</h1>
-      <p className="mb-8 text-sm text-fg-muted">
-        Only students who consented are counted. Companies and channels with fewer than 5 applications are hidden.
+    <main className="mx-auto w-full max-w-5xl px-4 py-8">
+      <h1 className="mb-3 text-3xl font-semibold">Career Service dashboard</h1>
+      <p className="mb-8 flex items-start gap-2 rounded-xl bg-surface-muted px-4 py-3 text-sm text-fg">
+        <InfoIcon className="mt-0.5 size-4 text-accent" />
+        <span>
+          Only students who consented are counted. Companies and channels with fewer than 5 applications are hidden.
+        </span>
       </p>
       <Suspense fallback={<p>Loading…</p>}>
         <DashboardContent />
@@ -42,57 +47,79 @@ async function DashboardContent() {
   }
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
       <section aria-labelledby="indicators">
         <h2 id="indicators" className="sr-only">
           Indicators
         </h2>
         <dl className="grid gap-4 sm:grid-cols-2">
-          <Indicator label="Active students" value={String(dashboard.activeStudents)} hint="Last 30 days" />
           <Indicator
+            icon={<UsersIcon className="size-5" />}
+            label="Active students"
+            value={String(dashboard.activeStudents)}
+            hint="Last 30 days"
+          />
+          <Indicator
+            icon={<ClockIcon className="size-5" />}
             label="Median time to first reply"
             value={dashboard.medianDaysToFirstReply === null ? "Not enough data yet" : days(dashboard.medianDaysToFirstReply)}
           />
         </dl>
       </section>
 
-      <section aria-labelledby="companies">
-        <h2 id="companies" className="mb-3 text-xl font-semibold">
-          Companies
-        </h2>
-        <RateTable
-          caption="Applications and reply rate per company, by number of applications"
-          firstColumn="Company"
-          rows={dashboard.companies}
-          empty="No company has 5 or more applications yet."
-        />
-      </section>
-
-      <section aria-labelledby="channels">
-        <h2 id="channels" className="mb-3 text-xl font-semibold">
+      {/* Full width: the chart. Decorative for screen readers; the Channels table below has the same data */}
+      <section aria-labelledby="channels" className={cardClass}>
+        <h2 id="channels" className={`${cardTitleClass} mb-3`}>
           Channel comparison
         </h2>
-        {dashboard.channels.length > 0 && (
-          <div className="mb-4">
-            <ChannelChart rows={dashboard.channels} />
-          </div>
+        {dashboard.channels.length > 0 ? (
+          <ChannelChart rows={dashboard.channels} />
+        ) : (
+          <p className="text-fg-muted">No channel has 5 or more applications yet.</p>
         )}
-        <RateTable
-          caption="Applications and reply rate per channel"
-          firstColumn="Channel"
-          rows={dashboard.channels}
-          empty="No channel has 5 or more applications yet."
-        />
       </section>
+
+      {/* Side by side on desktop; stacked on mobile (Companies first, then Channels) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section aria-labelledby="companies" className={cardClass}>
+          <h2 id="companies" className={`${cardTitleClass} mb-3`}>
+            Companies
+          </h2>
+          <RateTable
+            caption="Applications and reply rate per company, by number of applications"
+            firstColumn="Company"
+            rows={dashboard.companies}
+            empty="No company has 5 or more applications yet."
+          />
+        </section>
+
+        <section aria-labelledby="channel-table" className={cardClass}>
+          <h2 id="channel-table" className={`${cardTitleClass} mb-3`}>
+            Channels
+          </h2>
+          <RateTable
+            caption="Applications and reply rate per channel"
+            firstColumn="Channel"
+            rows={dashboard.channels}
+            empty="No channel has 5 or more applications yet."
+          />
+        </section>
+      </div>
     </div>
   );
 }
 
-function Indicator({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Indicator({ icon, label, value, hint }: { icon: ReactNode; label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-lg bg-surface-muted p-4">
-      <dt className="text-sm text-fg-muted">{label}</dt>
-      <dd className="mt-1 text-3xl font-semibold text-accent">{value}</dd>
+    // Only dt/dd inside a dl group: the decorative icon sits inside the dt
+    <div className={cardClass}>
+      <dt className="flex items-center gap-3 text-sm text-fg-muted">
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-muted text-accent">
+          {icon}
+        </span>
+        {label}
+      </dt>
+      <dd className="mt-3 text-3xl font-semibold text-accent">{value}</dd>
       {hint && <dd className="text-sm text-fg-muted">{hint}</dd>}
     </div>
   );
@@ -134,7 +161,18 @@ function RateTable({
                 {row.name}
               </th>
               <td className="py-2 pr-4 text-right">{row.applications}</td>
-              <td className="py-2 text-right">{percent(row.replyRate)}</td>
+              <td className="py-2 text-right">
+                <span className="inline-flex items-center justify-end gap-2">
+                  {/* Decorative: the percentage next to it is the value */}
+                  <span aria-hidden="true" className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-muted">
+                    <span
+                      className="block h-full rounded-full bg-primary"
+                      style={{ width: `${Math.min(100, Math.max(0, row.replyRate * 100))}%` }}
+                    />
+                  </span>
+                  <span className="w-10 tabular-nums">{percent(row.replyRate)}</span>
+                </span>
+              </td>
             </tr>
           ))}
         </tbody>

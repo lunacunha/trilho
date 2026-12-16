@@ -37,6 +37,9 @@
   --chart-bar: #4a7062;
   --chart-grid: #e1dad2;
   --chart-text: #6d6668;
+  --page: #f6f2ed;
+  --success-bg: #e4f1e9;
+  --card-shadow: 0 1px 2px rgb(42 35 38 / 0.05), 0 2px 8px rgb(42 35 38 / 0.05);
 }
 
 /* Dark theme */
@@ -68,6 +71,9 @@
   --chart-bar: #6fb39b;
   --chart-grid: #3a3536;
   --chart-text: #b8afb1;
+  --page: #1b1a1a;
+  --success-bg: #1e3329;
+  --card-shadow: none;
 }
 
 /* Without JavaScript the theme script cannot run: follow the system setting. Same values as dark. */
@@ -100,6 +106,9 @@
     --chart-bar: #6fb39b;
     --chart-grid: #3a3536;
     --chart-text: #b8afb1;
+    --page: #1b1a1a;
+    --success-bg: #1e3329;
+    --card-shadow: none;
   }
 }
 
@@ -126,14 +135,17 @@
   --color-on-danger: var(--on-danger);
   --color-danger-bg: var(--danger-bg);
   --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-page: var(--page);
   --color-focus: var(--focus);
+  --shadow-card: var(--card-shadow);
   --font-sans: var(--font-source-sans), ui-sans-serif, system-ui, sans-serif;
   --font-serif: var(--font-source-serif), ui-serif, Georgia, serif;
 }
 
 @layer base {
   body {
-    background: var(--surface);
+    background: var(--page);
     color: var(--fg);
     font-family: var(--font-sans);
   }

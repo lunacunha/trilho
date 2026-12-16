@@ -230,6 +230,15 @@ describe("US20-3/4/6 — the review list", () => {
     expect(html).toContain("Refresh status");
   });
 
+  it("US20-3: the step bar fills 2 of 3 segments for step 2 (approved fills all 3)", () => {
+    const render = (status: "in_review" | "approved") =>
+      renderToStaticMarkup(
+        createElement(ReviewList, { isDraft: true, reviews: [{ ...base, status, currentStep: 2, latestVersion: 2 }] }),
+      );
+    expect(render("in_review").match(/data-step-filled="true"/g)).toHaveLength(2);
+    expect(render("approved").match(/data-step-filled="true"/g)).toHaveLength(3);
+  });
+
   it("US20-3: approved → the approved version; no refresh (terminal)", () => {
     const html = renderToStaticMarkup(
       createElement(ReviewList, {

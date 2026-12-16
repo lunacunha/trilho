@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { dangerButtonClass, secondaryButtonClass } from "@/components/form-field";
+import { dangerButtonClass, dangerOutlineButtonClass, secondaryButtonClass } from "@/components/form-field";
 import type { DeleteApplicationState } from "./actions";
 
 type Props = { action: () => Promise<DeleteApplicationState> };
@@ -23,7 +23,12 @@ export function DeleteApplication({ action }: Props) {
 
   if (!confirming) {
     return (
-      <button ref={deleteRef} type="button" className={dangerButtonClass} onClick={() => setConfirming(true)}>
+      <button
+        ref={deleteRef}
+        type="button"
+        className={`${dangerOutlineButtonClass} w-full`}
+        onClick={() => setConfirming(true)}
+      >
         Delete application
       </button>
     );

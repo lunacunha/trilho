@@ -45,7 +45,7 @@ function ratio(fg: string, bg: string): number {
 const TEXT = 4.5; // WCAG 1.4.3, normal text
 const NON_TEXT = 3; // WCAG 1.4.11, UI component boundaries and focus indicators
 
-const PAGE_SURFACES = ["surface", "surface-raised", "surface-muted", "surface-header"];
+const PAGE_SURFACES = ["page", "surface", "surface-raised", "surface-muted", "surface-header"];
 
 /** [foreground, background] pairs that appear in the UI, with the minimum ratio. */
 const TEXT_PAIRS: [string, string][] = [
@@ -64,10 +64,14 @@ const TEXT_PAIRS: [string, string][] = [
   ["reminder-fg", "reminder-bg"],
   ["fg", "reminder-bg"],
   ["danger", "reminder-bg"],
+  // Pills: "Ready to send" / approved review (success), in-review (accent on surface-muted, above),
+  // neutral pills (fg on secondary, above), "changes requested" and deadline soon (reminder tone, above)
+  ["success", "success-bg"],
   // Delete-account panel
   ["fg", "danger-bg"],
   ["danger", "danger-bg"],
-  // Theme toggle (inactive option) and nav hover
+  // Theme toggle (inactive option), nav hover and active pill, account indicator
+  // (initials: accent on surface-muted, listed above; name and "Career Service": fg / fg-muted on surface-header)
   ["fg-muted", "surface-header"],
   ["fg", "surface-muted"],
   // Dashboard chart axis labels
@@ -81,7 +85,8 @@ const NON_TEXT_PAIRS: [string, string][] = [
   ),
   ["danger", "surface"], // destructive focus outline and delete-account panel edge
   ["danger", "danger-bg"],
-  ["primary", "surface-raised"], // pipeline card hover/focus-within border
+  ["primary", "surface-raised"], // pipeline card hover/focus-within border, review step bar
+  ["danger", "surface-raised"], // outlined "Delete application" button edge
   ["chart-bar", "surface"], // dashboard bars
 ];
 

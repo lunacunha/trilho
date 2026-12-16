@@ -3,6 +3,8 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { buttonClass } from "@/components/form-field";
+import { Pill, reviewTone } from "@/components/ui";
+import { deadlineCountdown, pipelineSummary } from "@/lib/display";
 import { PIPELINE_COLUMNS, REVIEW_DOCUMENT_LABELS, REVIEW_STATUS_LABELS, type PipelineColumn } from "@/lib/fixed-lists";
 import type { ReviewSummaryLine } from "@/lib/rules/review-summary";
 import { formatDisplayDate, lisbonToday } from "@/lib/rules/dates";
@@ -23,6 +25,16 @@ const COLUMN_LABELS: Record<PipelineColumn, string> = {
   closed: "Closed",
 };
 
+/** Decorative column dots (the column name carries the meaning). */
+const COLUMN_DOTS: Record<PipelineColumn, string> = {
+  draft: "bg-fg-muted",
+  sent: "bg-primary",
+  in_process: "bg-accent",
+  interview: "bg-primary",
+  offer: "bg-success",
+  closed: "bg-brand",
+};
+
 // S1 · US03, US05, US17, US20
 export default function PipelinePage() {
   return (
@@ -37,13 +49,19 @@ export default function PipelinePage() {
 async function PipelineContent() {
   const user = await requireArea("student");
   await connection(); // "today" is per request; R5 runs on every load
-  const { columns } = await getPipeline(user, lisbonToday(new Date()));
-  const total = PIPELINE_COLUMNS.reduce((sum, c) => sum + columns[c].length, 0);
+  const today = lisbonToday(new Date());
+  const { columns } = await getPipeline(user, today);
+  const cards = PIPELINE_COLUMNS.flatMap((c) => columns[c]);
+  const total = cards.length;
+  const followUps = cards.filter((card) => card.reminder).length;
 
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Pipeline</h1>
+        <div>
+          <h1 className="text-3xl font-semibold">Pipeline</h1>
+          {total > 0 && <p className="mt-1 text-fg-muted">{pipelineSummary(total, followUps)}</p>}
+        </div>
         {total > 0 && (
           <Link href="/applications/new" className={buttonClass}>
             + New application
@@ -61,15 +79,20 @@ async function PipelineContent() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {PIPELINE_COLUMNS.map((column) => (
-            <section key={column} aria-labelledby={`column-${column}`} className="rounded-lg bg-surface-muted p-3">
-              <h2 id={`column-${column}`} className="mb-3 font-semibold text-accent">
-                {COLUMN_LABELS[column]} ({columns[column].length})
+            <section key={column} aria-labelledby={`column-${column}`} className="rounded-xl bg-surface-muted p-3">
+              <h2 id={`column-${column}`} className="mb-3 flex items-center gap-2 font-semibold text-accent">
+                <span aria-hidden="true" className={`size-2.5 rounded-full ${COLUMN_DOTS[column]}`} />
+                {COLUMN_LABELS[column]}
+                <span className="ml-auto rounded-full bg-surface-raised px-2 text-sm font-semibold text-fg">
+                  {columns[column].length}
+                  <span className="sr-only"> {columns[column].length === 1 ? "application" : "applications"}</span>
+                </span>
               </h2>
               {columns[column].length > 0 && (
                 <ul className="flex flex-col gap-2">
                   {columns[column].map((card) => (
                     <li key={card.id}>
-                      <ApplicationCard card={card} />
+                      <ApplicationCard card={card} today={today} />
                     </li>
                   ))}
                 </ul>
@@ -88,13 +111,14 @@ function reviewLine(line: ReviewSummaryLine): string {
   return `${REVIEW_DOCUMENT_LABELS[line.documentType]} · ${REVIEW_STATUS_LABELS[line.status]}${step}`;
 }
 
-function ApplicationCard({ card }: { card: PipelineCard }) {
+function ApplicationCard({ card, today }: { card: PipelineCard; today: string }) {
   // A div, not a link: the reminder buttons cannot sit inside a link.
-  // On the rose reminder card, secondary lines use the main text colour (muted grey fails AA there).
+  // On the rose reminder card, the role uses the main text colour (muted grey fails AA there).
   const muted = card.reminder ? "text-fg" : "text-fg-muted";
+  const countdown = card.status === "draft" && card.deadline ? deadlineCountdown(card.deadline, today) : null;
   return (
     <div
-      className={`rounded-lg border p-3 shadow-sm focus-within:border-primary hover:border-primary ${
+      className={`rounded-xl border p-3 shadow-card focus-within:border-primary hover:border-primary ${
         card.reminder ? "border-reminder-bg bg-reminder-bg" : "border-border-subtle bg-surface-raised"
       }`}
     >
@@ -104,24 +128,29 @@ function ApplicationCard({ card }: { card: PipelineCard }) {
       >
         <p className="font-semibold">{card.companyName}</p>
         <p className={`text-sm ${muted}`}>{card.roleTitle}</p>
-        {card.daysSinceSent === null ? (
-          <p className={`mt-1 text-sm ${muted}`}>Not sent yet</p>
-        ) : (
-          <p className={`mt-1 text-sm ${muted}`}>
-            {card.daysSinceSent} {card.daysSinceSent === 1 ? "day" : "days"}
-          </p>
-        )}
-        {card.status === "draft" && card.deadline && (
-          <p className={`mt-1 text-sm ${muted}`}>Deadline {formatDisplayDate(card.deadline)}</p>
-        )}
-        {card.reviews?.lines.map((line) => (
-          <p key={line.documentType} className={`mt-1 text-sm ${muted}`}>
-            {reviewLine(line)}
-          </p>
-        ))}
-        {card.reviews?.readyToSend && <p className="mt-1 text-sm font-medium text-success">Ready to send</p>}
-        {card.status === "rejected" && <p className="mt-1 text-sm font-medium text-danger">Rejected</p>}
-        {card.status === "no_response" && <p className={`mt-1 text-sm font-medium ${muted}`}>No response</p>}
+        <span className="mt-2 flex flex-wrap gap-1.5">
+          {card.daysSinceSent === null ? (
+            <Pill>Not sent yet</Pill>
+          ) : (
+            <Pill>
+              {card.daysSinceSent} {card.daysSinceSent === 1 ? "day" : "days"}
+            </Pill>
+          )}
+          {countdown && card.deadline && (
+            <>
+              <Pill>Deadline {formatDisplayDate(card.deadline)}</Pill>
+              <Pill tone={countdown.soon ? "reminder" : "neutral"}>{countdown.text}</Pill>
+            </>
+          )}
+          {card.reviews?.lines.map((line) => (
+            <Pill key={line.documentType} tone={reviewTone(line.status)}>
+              {reviewLine(line)}
+            </Pill>
+          ))}
+          {card.reviews?.readyToSend && <Pill tone="success">Ready to send</Pill>}
+          {card.status === "rejected" && <Pill tone="danger">Rejected</Pill>}
+          {card.status === "no_response" && <Pill>No response</Pill>}
+        </span>
       </Link>
       {card.reminder && (
         <ReminderActions
